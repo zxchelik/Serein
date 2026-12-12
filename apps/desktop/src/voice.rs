@@ -2162,6 +2162,7 @@ impl Voice {
 			microphone: ui.voice_microphone_quality,
 			// Set from the call's channel on the next control update, before media flows.
 			channel_bitrate: None,
+			..Controls::default() // [serein-audio-fork]
 		});
 		let remote_video: Arc<std::sync::Mutex<RemotePictures>> =
 			Arc::new(std::sync::Mutex::new(Vec::new()));

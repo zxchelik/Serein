@@ -19,16 +19,16 @@
 - [x] Build & smoke-test macOS `.app` bundle (`cargo xtask package` or `cargo run --release`).
 
 ## M1B — `crates/dpdfnet` Crate & Outgoing Mic DPDFNet
-- [ ] Implement isolated workspace crate `crates/dpdfnet/`:
+- [x] Implement isolated workspace crate `crates/dpdfnet/`:
   - T=1 ONNX streaming engine (`ort`) supporting `dpdfnet2_48khz_hr_t1_fp32.onnx` (48 kHz) and `dpdfnet_baseline_t1_fp32.onnx` (16 kHz).
   - Vorbis STFT/OLA + click-free stateful 48↔16 kHz resampler.
   - Unit tests (attenuation, continuity, latency benchmark, graceful missing-model error).
-- [ ] Wire `NoiseSuppression::DpdfNet48k` & `NoiseSuppression::DpdfNet16k` into `crates/model/src/voice_settings.rs` and outgoing mic `crates/discord-voice/src/audio/echo.rs`.
+- [x] Wire `NoiseSuppression::DpdfNet48k` & `NoiseSuppression::DpdfNet16k` into `crates/model/src/voice_settings.rs` and outgoing mic `crates/discord-voice/src/audio/echo.rs`.
 
 ## M2 — Per-User Incoming Voice Denoising (Isolated from Screen-Share Audio)
-- [ ] Create `crates/discord-voice/src/incoming_dsp.rs` managing lazy per-user DSP states (`Off` by default).
-- [ ] Hook `IncomingDsp` into `crates/discord-voice/src/mixer.rs` & `transport.rs` so **only voice tracks** are denoised while `stream_playout` (watched screen-share audio) passes through 100% untouched in stereo.
-- [ ] Add unit tests proving bit-exact pass-through of watched stream audio and real denoising on voice tracks.
+- [x] Create `crates/discord-voice/src/incoming_dsp.rs` managing lazy per-user DSP states (`Off` by default).
+- [x] Hook `IncomingDsp` into `crates/discord-voice/src/mixer.rs` & `transport.rs` so **only voice tracks** are denoised while `stream_playout` (watched screen-share audio) passes through 100% untouched in stereo.
+- [x] Add unit tests proving bit-exact pass-through of watched stream audio and real denoising on voice tracks.
 
 ## M3 — Far-End Stream & Speaker Echo Cancellation
 - [ ] Extract pre-limiter mono reference of watched stream audio (tagged by `owner: u64`) in `transport.rs` / `stream_playout.rs`.

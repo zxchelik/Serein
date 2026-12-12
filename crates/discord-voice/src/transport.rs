@@ -759,7 +759,9 @@ async fn run_inner(
 					   if enabled && !control.deafened {
 						   if stalled {mixer.clear();output.reset();}
 						   let start = metrics.start();
-						   let (frame,remote_audio)=mixer.pop_with_volumes(&control.user_volumes);
+						   // [serein-audio-fork] begin
+						   let (frame,remote_audio)=mixer.pop_with_processing(&control.user_volumes, control.incoming_suppression, &control.user_audio_processing);
+						   // [serein-audio-fork] end
 		let extra=stream_playout.frames(&stream_audio,control.stream_volume,stalled);
 		// Speaker volume precedes the limiter so boosting it cannot clip on the device.
 		let frame=output.process(crate::PlaybackFrame::mix(frame,extra),control.output_volume);

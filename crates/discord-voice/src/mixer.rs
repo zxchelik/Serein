@@ -1,5 +1,6 @@
 //! One bounded decoder and reorder window per authenticated remote speaker.
 use crate::{Frame, crypto::MAX_PARTICIPANTS, jitter::Jitter};
+use model::voice_settings::{IncomingSuppression, UserAudioProcessing}; // [serein-audio-fork]
 use opus2::{Channels, Decoder};
 
 struct Speaker {
@@ -16,6 +17,9 @@ struct Speaker {
 #[derive(Default)]
 pub(crate) struct Mixer {
 	speakers: Vec<Speaker>,
+	// [serein-audio-fork] begin
+	incoming_dsp: crate::incoming_dsp::IncomingDsp,
+	// [serein-audio-fork] end
 }
 impl Mixer {
 	pub fn announce(&mut self, user: u64, ssrc: u32) -> Result<(), &'static str> {
@@ -53,6 +57,7 @@ impl Mixer {
 	}
 	pub fn remove(&mut self, user: u64) {
 		self.speakers.retain(|s| s.user != user);
+		self.incoming_dsp.remove(user); // [serein-audio-fork]
 	}
 	pub fn user(&self, ssrc: u32) -> Option<u64> {
 		self.speakers
@@ -74,6 +79,7 @@ impl Mixer {
 			speaker.activity = 0;
 			speaker.gain.reset();
 		}
+		self.incoming_dsp.clear(); // [serein-audio-fork]
 	}
 	pub fn speaking(&self) -> impl Iterator<Item = u64> + '_ {
 		self.speakers
@@ -86,7 +92,18 @@ impl Mixer {
 	pub fn pop(&mut self) -> (Option<Frame>, bool) {
 		self.pop_with_volumes(&[])
 	}
+	#[cfg(test)]
 	pub fn pop_with_volumes(&mut self, volumes: &[(u64, u16)]) -> (Option<Frame>, bool) {
+		self.pop_with_processing(volumes, IncomingSuppression::Off, &[])
+	}
+
+	// [serein-audio-fork] begin
+	pub fn pop_with_processing(
+		&mut self,
+		volumes: &[(u64, u16)],
+		incoming_default: IncomingSuppression,
+		user_processing: &[(u64, UserAudioProcessing)],
+	) -> (Option<Frame>, bool) {
 		let mut output = [0.0; 960];
 		let mut active = false;
 		let mut heard = false;
@@ -98,7 +115,7 @@ impl Mixer {
 					.find(|(user, _)| *user == speaker.user)
 					.map_or(100, |(_, percent)| *percent),
 			);
-			let mut energy = 0.0;
+			let mut voice = [0.0_f32; 960];
 			let mut filled = 0;
 			let mut decoded = 0;
 			while filled < output.len() {
@@ -133,19 +150,35 @@ impl Mixer {
 					heard |= !opus.is_empty() && opus != davey::OPUS_SILENCE_PACKET;
 				}
 				let count = (output.len() - filled).min(speaker.length - speaker.offset);
-				for (index, (mixed, sample)) in output[filled..filled + count]
+				for (dst, &sample) in voice[filled..filled + count]
 					.iter_mut()
 					.zip(&speaker.pcm[speaker.offset..speaker.offset + count])
-					.enumerate()
 				{
-					if sample.is_finite() {
-						*mixed += sample * speaker.gain.at(gain, filled + index);
-						energy += sample * sample;
-					}
+					*dst = if sample.is_finite() { sample } else { 0.0 };
 				}
 				speaker.offset += count;
 				filled += count;
 				active |= count != 0;
+			}
+			let mut energy = 0.0;
+			if filled > 0 {
+				let denoised = self.incoming_dsp.process_user_frame(
+					speaker.user,
+					&mut voice,
+					incoming_default,
+					user_processing,
+				);
+				let mix_len = if denoised { voice.len() } else { filled };
+				for (index, (mixed, &sample)) in output[..mix_len]
+					.iter_mut()
+					.zip(&voice[..mix_len])
+					.enumerate()
+				{
+					if sample.is_finite() {
+						*mixed += sample * speaker.gain.at(gain, index);
+						energy += sample * sample;
+					}
+				}
 			}
 			speaker.gain.finish(gain);
 			speaker.activity = crate::activity::hold(energy, speaker.activity);
@@ -153,6 +186,7 @@ impl Mixer {
 		// Boosted or simultaneous speakers may exceed full scale; the transport limiter bounds it.
 		(active.then_some(output), heard)
 	}
+	// [serein-audio-fork] end
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ pub mod camera;
 mod capture;
 mod crypto;
 mod diagnostics;
+mod incoming_dsp; // [serein-audio-fork]
 mod jitter;
 mod limiter;
 mod microphone;
@@ -50,6 +51,12 @@ pub struct Controls {
 	pub deafened: bool,
 	/// Session-only playback percentages (0–200); zero user IDs are unused.
 	pub user_volumes: [(u64, u16); 64],
+	// [serein-audio-fork] begin
+	/// Global default speech denoiser for remote participants' voices (Off by default).
+	pub incoming_suppression: model::voice_settings::IncomingSuppression,
+	/// Per-user incoming audio processing overrides; zero user IDs are unused.
+	pub user_audio_processing: [(u64, model::voice_settings::UserAudioProcessing); 64],
+	// [serein-audio-fork] end
 	/// Watched stream playback percentage, independently muted with zero.
 	pub stream_volume: u16,
 	/// Speaker volume percentage (0–200) for call and stream audio, applied before the limiter.
@@ -68,6 +75,10 @@ impl Default for Controls {
 			camera_rate: model::voice_settings::CameraFrameRate::default(),
 			deafened: false,
 			user_volumes: [(0, 100); 64],
+			// [serein-audio-fork] begin
+			incoming_suppression: model::voice_settings::IncomingSuppression::Off,
+			user_audio_processing: [(0, model::voice_settings::UserAudioProcessing::default()); 64],
+			// [serein-audio-fork] end
 			stream_volume: 100,
 			output_volume: 100,
 			microphone: Default::default(),
