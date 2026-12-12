@@ -4692,6 +4692,10 @@ impl MessagingUi {
 				(NoiseSuppression::RnNoise, "RNNoise"),
 				(NoiseSuppression::WebRtc, "WebRTC"),
 				(NoiseSuppression::DeepFilterNet, "DeepFilterNet"),
+				// [serein-audio-fork] begin
+				(NoiseSuppression::DpdfNet48k, "DPDFNet 48k HR"),
+				(NoiseSuppression::DpdfNet16k, "DPDFNet 16k"),
+				// [serein-audio-fork] end
 			];
 			design::row(
 				ui,
@@ -4733,7 +4737,12 @@ impl MessagingUi {
 			if match processing.suppression {
 				NoiseSuppression::WebRtc | NoiseSuppression::DeepFilterNet => true,
 				NoiseSuppression::Auto => !self.voice_suppression_fell_back,
-				NoiseSuppression::Off | NoiseSuppression::RnNoise => false,
+				NoiseSuppression::Off
+				| NoiseSuppression::RnNoise
+				// [serein-audio-fork] begin
+				| NoiseSuppression::DpdfNet48k
+				| NoiseSuppression::DpdfNet16k => false,
+				// [serein-audio-fork] end
 			} {
 				ui.add_space(6.0);
 				let strength = ["Low", "Moderate", "High", "Very high"];

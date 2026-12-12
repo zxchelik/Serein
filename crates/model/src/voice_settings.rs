@@ -57,6 +57,10 @@ pub enum NoiseSuppression {
 	RnNoise,
 	WebRtc,
 	DeepFilterNet,
+	// [serein-audio-fork] begin
+	DpdfNet48k,
+	DpdfNet16k,
+	// [serein-audio-fork] end
 	/// DeepFilterNet while this device keeps up with it, RNNoise once it does not.
 	#[default]
 	Auto,
@@ -67,10 +71,64 @@ impl NoiseSuppression {
 	pub const fn extra_delay(self) -> std::time::Duration {
 		std::time::Duration::from_millis(match self {
 			Self::DeepFilterNet | Self::Auto => 20,
+			// [serein-audio-fork] begin
+			Self::DpdfNet48k | Self::DpdfNet16k => 10,
+			// [serein-audio-fork] end
 			Self::Off | Self::RnNoise | Self::WebRtc => 0,
 		})
 	}
 }
+
+// [serein-audio-fork] begin
+/// Incoming per-user speech denoiser selection. Off by default so idle users pay zero cost
+/// and watched screen-share audio is never touched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IncomingSuppression {
+	#[default]
+	Off,
+	DeepFilterNet,
+	DpdfNet48k,
+	DpdfNet16k,
+}
+
+/// Per-user incoming audio processing overrides (bounded to <= 64 persisted entries).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserAudioProcessing {
+	/// `None` inherits the global `incoming_suppression` default.
+	pub suppression: Option<IncomingSuppression>,
+	/// Cancel remote speaker / watched stream echo bleeding into this participant's mic.
+	pub far_end_aec: bool,
+	/// Causal alignment delay (0–200 ms) applied to the remote voice track for Far-End AEC3.
+	pub aec_align_ms: u16,
+}
+
+impl Default for UserAudioProcessing {
+	fn default() -> Self {
+		Self {
+			suppression: None,
+			far_end_aec: false,
+			aec_align_ms: 80,
+		}
+	}
+}
+
+impl UserAudioProcessing {
+	pub const MAX_ALIGN_MS: u16 = 200;
+
+	pub fn is_valid(self) -> bool {
+		self.aec_align_ms <= Self::MAX_ALIGN_MS
+	}
+
+	pub fn is_default(self) -> bool {
+		self == Self::default()
+	}
+
+	pub fn effective_suppression(self, default: IncomingSuppression) -> IncomingSuppression {
+		self.suppression.unwrap_or(default)
+	}
+}
+// [serein-audio-fork] end
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

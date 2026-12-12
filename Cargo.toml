@@ -14,6 +14,7 @@ diagnostics = { path = "crates/diagnostics" }
 extensions = { path = "crates/extensions" }
 discord-voice = { path = "crates/discord-voice" }
 deepfilternet = { path = "crates/deepfilternet" }
+dpdfnet = { path = "crates/dpdfnet" } # [serein-audio-fork]
 model = { path = "crates/model" }
 client-core = { path = "crates/client-core" }
 discord-protocol = { path = "crates/discord-protocol" }
@@ -99,6 +100,11 @@ opt-level = 3
 # DeepFilterNet runs its network per 10 ms frame.
 [profile.dev.package.deepfilternet]
 opt-level = 3
+
+# [serein-audio-fork] begin
+[profile.dev.package.dpdfnet]
+opt-level = 3
+# [serein-audio-fork] end
 
 [profile.dev.package.easyfft]
 opt-level = 3

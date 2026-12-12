@@ -1,5 +1,6 @@
 //! Worker-owned speech processing; never runs in device callbacks.
 use deepfilternet::DeepFilterNet;
+use dpdfnet::{DpdfModel, DpdfNet}; // [serein-audio-fork]
 use model::voice_settings::{NoiseSuppression, Processing, VoiceProcessing};
 use nnnoiseless::DenoiseState;
 use sonora::{
@@ -18,6 +19,10 @@ pub struct Echo {
 	gain: Option<AudioProcessing>,
 	noise: Option<Box<DenoiseState<'static>>>,
 	deep: Option<Box<DeepFilterNet>>,
+	// [serein-audio-fork] begin
+	dpdf: Option<(DpdfModel, Box<DpdfNet>)>,
+	dpdf_fallback: bool,
+	// [serein-audio-fork] end
 	budget: Budget,
 	/// The last denoiser inputs while automatic selection runs DeepFilterNet, oldest first.
 	recent: Box<[[f32; 480]; RECENT]>,
@@ -106,6 +111,10 @@ impl Echo {
 			gain: None,
 			noise: None,
 			deep: None,
+			// [serein-audio-fork] begin
+			dpdf: None,
+			dpdf_fallback: false,
+			// [serein-audio-fork] end
 			budget: Budget::new(),
 			recent: Box::new([[0.0; 480]; RECENT]),
 			queued: None,
@@ -124,12 +133,43 @@ impl Echo {
 			self.budget = Budget::new();
 			self.recent.fill([0.0; 480]);
 		}
+		// [serein-audio-fork] begin
+		let dpdf_model = match settings.suppression {
+			NoiseSuppression::DpdfNet48k => Some(DpdfModel::Hr48k),
+			NoiseSuppression::DpdfNet16k => Some(DpdfModel::Baseline16k),
+			_ => None,
+		};
+		self.dpdf_fallback = false;
+		if let Some(model) = dpdf_model {
+			let needs_load = self
+				.dpdf
+				.as_ref()
+				.is_none_or(|(current, _)| *current != model);
+			if needs_load {
+				match DpdfNet::load_default(model) {
+					Ok(engine) => self.dpdf = Some((model, Box::new(engine))),
+					Err(err) => {
+						eprintln!(
+							"[Serein voice] DPDFNet unavailable ({err}); falling back to DeepFilterNet3"
+						);
+						self.dpdf = None;
+						self.dpdf_fallback = true;
+					}
+				}
+			}
+		} else {
+			self.dpdf = None;
+		}
 		let (rnnoise, deep) = match settings.suppression {
 			NoiseSuppression::RnNoise => (true, false),
 			NoiseSuppression::DeepFilterNet => (false, true),
+			NoiseSuppression::DpdfNet48k | NoiseSuppression::DpdfNet16k => {
+				(false, self.dpdf_fallback)
+			}
 			NoiseSuppression::Auto => (self.budget.exceeded, !self.budget.exceeded),
 			NoiseSuppression::Off | NoiseSuppression::WebRtc => (false, false),
 		};
+		// [serein-audio-fork] end
 		if rnnoise && self.noise.is_none() {
 			self.noise = Some(noise_state());
 		} else if !rnnoise {
@@ -214,6 +254,11 @@ impl Echo {
 		if let Some(deep) = &mut self.deep {
 			deep.reset();
 		}
+		// [serein-audio-fork] begin
+		if let Some((_, dpdf)) = &mut self.dpdf {
+			dpdf.reset();
+		}
+		// [serein-audio-fork] end
 		self.recent.fill([0.0; 480]);
 		self.queued = None;
 	}
@@ -292,6 +337,15 @@ impl Echo {
 					self.deep = None;
 				}
 			}
+			// [serein-audio-fork] begin
+			if let Some((_, dpdf)) = &mut self.dpdf {
+				let start = time_noise.then(Instant::now);
+				dpdf.process(&mut output);
+				if let Some(start) = start {
+					noise_time += start.elapsed();
+				}
+			}
+			// [serein-audio-fork] end
 			chunk.copy_from_slice(&output);
 		}
 		if let Some(gain) = &mut self.gain {
@@ -407,4 +461,32 @@ mod tests {
 		dsp.configure(automatic()).unwrap();
 		assert!(dsp.deep.is_some() && dsp.noise.is_none() && !dsp.fell_back());
 	}
+
+	// [serein-audio-fork] begin
+	#[test]
+	fn outgoing_dpdfnet_modes_configure_process_and_reset_cleanly() {
+		let mut dsp = Echo::new();
+		for mode in [NoiseSuppression::DpdfNet48k, NoiseSuppression::DpdfNet16k] {
+			dsp.configure(Processing {
+				suppression: mode,
+				echo_cancellation: false,
+				automatic_gain: false,
+				..Processing::studio()
+			})
+			.unwrap();
+			// Either the ONNX model loaded or it gracefully fell back to built-in DeepFilterNet.
+			assert!(dsp.dpdf.is_some() || (dsp.dpdf_fallback && dsp.deep.is_some()));
+			let mut frame = [0.05_f32; 960];
+			dsp.capture(&mut frame, true).unwrap();
+			assert!(
+				frame
+					.iter()
+					.all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
+			);
+			dsp.reset();
+		}
+		dsp.configure(Processing::studio()).unwrap();
+		assert!(dsp.dpdf.is_none() && dsp.deep.is_none() && !dsp.dpdf_fallback);
+	}
+	// [serein-audio-fork] end
 }

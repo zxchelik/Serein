@@ -38,6 +38,10 @@ impl MessagingUi {
 				NoiseSuppression::RnNoise => "rnnoise",
 				NoiseSuppression::WebRtc => "webrtc",
 				NoiseSuppression::DeepFilterNet => "deepfilternet",
+				// [serein-audio-fork] begin
+				NoiseSuppression::DpdfNet48k => "dpdfnet48k",
+				NoiseSuppression::DpdfNet16k => "dpdfnet16k",
+				// [serein-audio-fork] end
 				NoiseSuppression::Auto => "auto",
 			}
 			.into(),
@@ -203,6 +207,10 @@ impl MessagingUi {
 							"rnnoise" => NoiseSuppression::RnNoise,
 							"webrtc" => NoiseSuppression::WebRtc,
 							"deepfilternet" => NoiseSuppression::DeepFilterNet,
+							// [serein-audio-fork] begin
+							"dpdfnet48k" => NoiseSuppression::DpdfNet48k,
+							"dpdfnet16k" => NoiseSuppression::DpdfNet16k,
+							// [serein-audio-fork] end
 							"auto" => NoiseSuppression::Auto,
 							_ => return Err("Invalid suppression mode".into()),
 						};
