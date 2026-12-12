@@ -731,6 +731,7 @@ async fn run_inner(
 						   crate::activity::hold_at(latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s*s).sum()),local_activity,control.activity_threshold_db)
 					   } else {0};
 					   let active=enabled && !control.muted && !control.deafened && latest.is_some();
+					   mixer.push_local_reference(if active {latest.as_ref()} else {None}); // [serein-audio-fork]
 					   if active && !speaking {json_send(&mut ws,json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":ssrc}})).await?;speaking=true;}
 					   if !active && speaking && silence==0 {silence=5;}
 					   if enabled && (active || silence>0) {

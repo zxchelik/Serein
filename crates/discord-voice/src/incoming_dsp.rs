@@ -132,6 +132,225 @@ impl FarEndAec {
 	}
 }
 
+// [serein-audio-fork] begin: self-echo cancellation (the user's own transmitted voice returning
+// through a remote participant's speakers and microphone).
+const HOP: usize = 480;
+/// Envelope window used for lag estimation: 200 hops of 10 ms = 2 s.
+const ENV_WINDOW: usize = 200;
+const ENV_MIN_LAG: usize = 4;
+/// Largest estimated round-trip lag: 120 hops = 1.2 s.
+const ENV_MAX_LAG: usize = 120;
+const ENV_LEN: usize = ENV_WINDOW + ENV_MAX_LAG + 1;
+/// Local microphone history: 65,536 samples at 48 kHz (~1.36 s, 256 KB), allocated lazily.
+const LOCAL_RING: usize = 65_536;
+/// The reference leads the estimated echo by this many hops so AEC3 sees a short causal path.
+const AEC_LEAD_HOPS: usize = 4;
+const ESTIMATE_EVERY: u32 = 25;
+const MIN_CORRELATION: f32 = 0.45;
+/// Keep recording the local reference for 2 s after the last user that needed it.
+const LOCAL_KEEPALIVE_TICKS: u16 = 100;
+
+/// Fixed 10 ms RMS envelope history.
+struct EnvRing {
+	values: [f32; ENV_LEN],
+	head: usize,
+	filled: usize,
+}
+
+impl EnvRing {
+	fn new() -> Self {
+		Self {
+			values: [0.0; ENV_LEN],
+			head: 0,
+			filled: 0,
+		}
+	}
+
+	fn push(&mut self, value: f32) {
+		self.values[self.head] = value;
+		self.head = (self.head + 1) % ENV_LEN;
+		self.filled = (self.filled + 1).min(ENV_LEN);
+	}
+
+	/// Value `age` hops ago (`0` is the newest).
+	fn age(&self, age: usize) -> f32 {
+		self.values[(self.head + ENV_LEN - 1 - age) % ENV_LEN]
+	}
+
+	fn push_frame(&mut self, frame: &Frame) {
+		for hop in frame.as_chunks::<HOP>().0 {
+			let energy: f32 = hop
+				.iter()
+				.filter(|sample| sample.is_finite())
+				.map(|sample| sample * sample)
+				.sum();
+			self.push((energy / HOP as f32).sqrt());
+		}
+	}
+}
+
+/// Recent audio the local user actually transmitted, shared by every user's self-echo stage.
+struct LocalRef {
+	pcm: Box<[f32]>,
+	write: usize,
+	env: EnvRing,
+	tick: u64,
+}
+
+impl LocalRef {
+	fn new() -> Self {
+		Self {
+			pcm: vec![0.0; LOCAL_RING].into_boxed_slice(),
+			write: 0,
+			env: EnvRing::new(),
+			tick: 0,
+		}
+	}
+
+	fn push(&mut self, frame: Option<&Frame>) {
+		let silence = [0.0_f32; 960];
+		let frame = frame.unwrap_or(&silence);
+		for &sample in frame {
+			self.pcm[self.write] = if sample.is_finite() {
+				sample.clamp(-1.0, 1.0)
+			} else {
+				0.0
+			};
+			self.write = (self.write + 1) % LOCAL_RING;
+		}
+		self.env.push_frame(frame);
+		self.tick += 1;
+	}
+
+	/// One frame ending `delay` samples before now.
+	fn read_delayed(&self, dst: &mut Frame, delay: usize) -> bool {
+		if delay + dst.len() > LOCAL_RING {
+			return false;
+		}
+		let start = (self.write + LOCAL_RING - delay - dst.len()) % LOCAL_RING;
+		for (index, slot) in dst.iter_mut().enumerate() {
+			*slot = self.pcm[(start + index) % LOCAL_RING];
+		}
+		true
+	}
+}
+
+/// Per-user stage: estimates the round-trip echo lag of the local voice inside this participant's
+/// audio, then runs AEC3 against the local transmitted voice delayed to that lag.
+struct SelfEcho {
+	aec: FarEndAec,
+	env: Box<EnvRing>,
+	last_tick: u64,
+	seen: bool,
+	lag: Option<usize>,
+	candidate: Option<usize>,
+	calls: u32,
+}
+
+impl SelfEcho {
+	fn new() -> Self {
+		Self {
+			aec: FarEndAec::new(0),
+			env: Box::new(EnvRing::new()),
+			last_tick: 0,
+			seen: false,
+			lag: None,
+			candidate: None,
+			calls: 0,
+		}
+	}
+
+	fn reset(&mut self) {
+		self.aec.reset();
+		*self.env = EnvRing::new();
+		self.last_tick = 0;
+		self.seen = false;
+		self.lag = None;
+		self.candidate = None;
+		self.calls = 0;
+	}
+
+	fn process(&mut self, voice: &mut Frame, local: &LocalRef) {
+		if self.seen {
+			let missed = local
+				.tick
+				.saturating_sub(self.last_tick)
+				.saturating_sub(1)
+				.min(ENV_LEN as u64 / 2);
+			for _ in 0..missed * 2 {
+				self.env.push(0.0);
+			}
+		}
+		self.env.push_frame(voice);
+		self.last_tick = local.tick;
+		self.seen = true;
+		self.calls = self.calls.wrapping_add(1);
+		if self.calls.is_multiple_of(ESTIMATE_EVERY) {
+			self.update_lag(&local.env);
+		}
+		if let Some(lag) = self.lag {
+			let delay = lag.saturating_sub(AEC_LEAD_HOPS) * HOP;
+			let mut reference = [0.0_f32; 960];
+			if local.read_delayed(&mut reference, delay) {
+				self.aec.process_frame(voice, &reference);
+			}
+		}
+	}
+
+	/// Normalised envelope cross-correlation; a lag is adopted only after two agreeing estimates.
+	fn update_lag(&mut self, mic: &EnvRing) {
+		if self.env.filled < ENV_WINDOW || mic.filled < ENV_WINDOW + ENV_MIN_LAG {
+			return;
+		}
+		let max_lag = (mic.filled - ENV_WINDOW).min(ENV_MAX_LAG);
+		let n = ENV_WINDOW as f32;
+		let (mut sum_u, mut sum_u2) = (0.0_f32, 0.0_f32);
+		for age in 0..ENV_WINDOW {
+			let value = self.env.age(age);
+			sum_u += value;
+			sum_u2 += value * value;
+		}
+		let mean_u = sum_u / n;
+		let var_u = sum_u2 / n - mean_u * mean_u;
+		if mean_u < 3e-4 || var_u < 1e-9 {
+			return;
+		}
+		let mut best = (0_usize, 0.0_f32);
+		for lag in ENV_MIN_LAG..=max_lag {
+			let (mut sum_m, mut sum_m2, mut sum_um) = (0.0_f32, 0.0_f32, 0.0_f32);
+			for age in 0..ENV_WINDOW {
+				let m = mic.age(age + lag);
+				sum_m += m;
+				sum_m2 += m * m;
+				sum_um += self.env.age(age) * m;
+			}
+			let mean_m = sum_m / n;
+			let var_m = sum_m2 / n - mean_m * mean_m;
+			if var_m < 1e-9 {
+				continue;
+			}
+			let corr = (sum_um / n - mean_u * mean_m) / (var_u * var_m).sqrt();
+			if corr > best.1 {
+				best = (lag, corr);
+			}
+		}
+		if best.1 < MIN_CORRELATION {
+			self.candidate = None;
+			return;
+		}
+		if self.candidate.is_some_and(|c| c.abs_diff(best.0) <= 2) {
+			if self.lag.is_none_or(|lag| lag.abs_diff(best.0) > 1) {
+				self.lag = Some(best.0);
+				self.aec.reset_aec_only();
+			}
+			self.candidate = None;
+		} else {
+			self.candidate = Some(best.0);
+		}
+	}
+}
+// [serein-audio-fork] end
+
 enum DenoiserEngine {
 	DeepFilterNet(Box<DeepFilterNet>),
 	DpdfNet(Box<DpdfNet>),
@@ -187,6 +406,7 @@ struct UserDsp {
 	requested_mode: IncomingSuppression,
 	denoiser: Option<DenoiserEngine>,
 	aec: Option<FarEndAec>,
+	self_echo: Option<SelfEcho>, // [serein-audio-fork]
 }
 
 /// Manages lazy, bounded per-user incoming DSP instances (Far-End AEC3 + speech denoiser).
@@ -195,6 +415,8 @@ struct UserDsp {
 #[derive(Default)]
 pub(crate) struct IncomingDsp {
 	users: Vec<UserDsp>,
+	local: Option<Box<LocalRef>>,
+	local_ttl: u16,
 }
 
 impl IncomingDsp {
@@ -210,9 +432,25 @@ impl IncomingDsp {
 			if let Some(aec) = &mut entry.aec {
 				aec.reset();
 			}
+			if let Some(echo) = &mut entry.self_echo {
+				echo.reset();
+			}
 			if let Some(denoiser) = &mut entry.denoiser {
 				denoiser.reset();
 			}
+		}
+		self.local = None;
+	}
+
+	/// Record the frame the local user transmitted this tick (`None` when nothing was sent).
+	pub(crate) fn push_local_reference(&mut self, frame: Option<&Frame>) {
+		if self.local_ttl == 0 {
+			self.local = None;
+			return;
+		}
+		self.local_ttl -= 1;
+		if let Some(local) = &mut self.local {
+			local.push(frame);
 		}
 	}
 
@@ -281,8 +519,12 @@ impl IncomingDsp {
 					Some(aec) => aec.configure(cfg.aec_align_ms),
 					None => entry.aec = Some(FarEndAec::new(cfg.aec_align_ms)),
 				}
+				if entry.self_echo.is_none() {
+					entry.self_echo = Some(SelfEcho::new());
+				}
 			} else {
 				entry.aec = None;
+				entry.self_echo = None;
 			}
 			pos
 		} else {
@@ -294,6 +536,7 @@ impl IncomingDsp {
 				requested_mode: mode,
 				denoiser: DenoiserEngine::build(mode),
 				aec: cfg.far_end_aec.then(|| FarEndAec::new(cfg.aec_align_ms)),
+				self_echo: cfg.far_end_aec.then(SelfEcho::new),
 			});
 			self.users.len() - 1
 		};
@@ -310,6 +553,11 @@ impl IncomingDsp {
 		if let Some(aec) = &mut entry.aec {
 			let reference = Self::collect_reference(user, stream_refs);
 			aec.process_frame(frame, &reference);
+		}
+		if let Some(echo) = &mut entry.self_echo {
+			self.local_ttl = LOCAL_KEEPALIVE_TICKS;
+			let local = self.local.get_or_insert_with(|| Box::new(LocalRef::new()));
+			echo.process(frame, local);
 		}
 
 		if let Some(denoiser) = &mut entry.denoiser {
@@ -595,5 +843,79 @@ mod tests {
 				"delay={delay_ms}ms: double-talk speech over-attenuated (in={speech_in_db:.2} dB, out={dt_out_db:.2} dB)"
 			);
 		}
+	}
+
+	#[test]
+	fn self_echo_stage_finds_round_trip_lag_and_cancels_the_local_voice() {
+		// The local user's gated noise "speech" returns 300 ms later at 60% level through a
+		// remote participant's speakers and microphone.
+		const TICKS: usize = 600;
+		const LAG_SAMPLES: usize = 300 * 48;
+		let mut seed = 0x1234_5678_9ABC_DEF1_u64;
+		let mut next = move || {
+			seed ^= seed >> 12;
+			seed ^= seed << 25;
+			seed ^= seed >> 27;
+			let val = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+			((val >> 40) as f32) / ((1u32 << 24) as f32) * 2.0 - 1.0
+		};
+		let mut gain = 0.0_f32;
+		let mut local = Vec::with_capacity(TICKS * 960);
+		for sample in 0..TICKS * 960 {
+			if sample % (150 * 48) == 0 {
+				gain = if next() > -0.2 {
+					0.1 + 0.25 * next().abs()
+				} else {
+					0.0
+				};
+			}
+			local.push(next() * gain);
+		}
+		let overrides = [(
+			77_u64,
+			UserAudioProcessing {
+				suppression: Some(IncomingSuppression::Off),
+				far_end_aec: true,
+				aec_align_ms: 0,
+			},
+		)];
+		let mut dsp = IncomingDsp::default();
+		let (mut raw, mut cleaned) = (Vec::new(), Vec::new());
+		for tick in 0..TICKS {
+			let start = tick * 960;
+			let mut mic: Frame = [0.0; 960];
+			mic.copy_from_slice(&local[start..start + 960]);
+			dsp.push_local_reference(Some(&mic));
+			let mut remote: Frame = std::array::from_fn(|i| {
+				let index = start + i;
+				if index >= LAG_SAMPLES {
+					0.6 * local[index - LAG_SAMPLES]
+				} else {
+					0.0
+				}
+			});
+			let before = remote;
+			assert!(dsp.process_user_frame(
+				77,
+				&mut remote,
+				IncomingSuppression::Off,
+				&overrides,
+				&[]
+			));
+			if tick >= 450 {
+				raw.extend_from_slice(&before);
+				cleaned.extend_from_slice(&remote);
+			}
+		}
+		let lag = dsp.users[0].self_echo.as_ref().and_then(|echo| echo.lag);
+		assert!(
+			lag.is_some_and(|hops| (29..=31).contains(&hops)),
+			"estimated lag {lag:?} hops, expected about 30"
+		);
+		let erle_db = rms_db(&raw) - rms_db(&cleaned);
+		assert!(
+			erle_db >= 10.0,
+			"expected self-echo ERLE >= 10 dB, got {erle_db:.2} dB"
+		);
 	}
 }

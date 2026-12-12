@@ -98,6 +98,11 @@ impl Mixer {
 	}
 
 	// [serein-audio-fork] begin
+	/// Feed the local user's transmitted frame so participants' returning echo can be cancelled.
+	pub fn push_local_reference(&mut self, frame: Option<&Frame>) {
+		self.incoming_dsp.push_local_reference(frame);
+	}
+
 	pub fn pop_with_processing(
 		&mut self,
 		volumes: &[(u64, u16)],

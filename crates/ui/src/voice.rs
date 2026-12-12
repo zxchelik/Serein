@@ -471,7 +471,7 @@ impl MessagingUi {
 								ui.selectable_value(&mut audio_cfg.suppression, choice, label);
 							}
 						});
-					ui.checkbox(&mut audio_cfg.far_end_aec, "Cancel stream/speaker echo")
+					ui.checkbox(&mut audio_cfg.far_end_aec, "Cancel stream echo and my voice echo")
 						.on_hover_text(
 							"Removes this participant's watched stream audio bleeding through their mic without altering stream playback.",
 						);
