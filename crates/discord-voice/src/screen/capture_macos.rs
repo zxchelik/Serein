@@ -9,8 +9,15 @@ use crate::screen::{RawFrame, Settings, Source, SourceId};
 use screencapturekit::{
 	cm::{CMSampleBufferExt, CMSampleBufferSCExt},
 	content_sharing_picker::{
-		SCContentSharingPicker, SCContentSharingPickerConfiguration, SCContentSharingPickerMode,
+		SCContentSharingPicker,
+		SCContentSharingPickerConfiguration,
+		SCContentSharingPickerMode,
+		// [serein-audio-fork] begin
+		SCPickerEvent,
 		SCPickerOutcome,
+		SCPickerResult,
+		SCPickerSubscription,
+		// [serein-audio-fork] end
 	},
 	cv::CVPixelBufferLockFlags,
 	prelude::*,
@@ -139,17 +146,124 @@ fn await_picker<T>(
 	}
 }
 
-fn choose_with_system_picker(
-	stop: &AtomicBool,
-	teardown: &AtomicBool,
-) -> Result<SCContentFilter, &'static str> {
+// [serein-audio-fork] begin
+fn picker_configuration() -> Result<SCContentSharingPickerConfiguration, &'static str> {
 	let mut config = SCContentSharingPickerConfiguration::try_new()
 		.ok_or("The macOS sharing picker requires macOS 14 or newer")?;
 	config.set_allowed_picker_modes(&[
 		SCContentSharingPickerMode::SingleDisplay,
 		SCContentSharingPickerMode::SingleWindow,
 	]);
-	config.set_allows_changing_selected_content(false);
+	config.set_allows_changing_selected_content(true);
+	Ok(config)
+}
+
+fn valid_picker_dimensions(width: u32, height: u32, points_width: f64, points_height: f64) -> bool {
+	width > 0
+		&& height > 0
+		&& width <= MAX_SOURCE_WIDTH
+		&& height <= MAX_SOURCE_HEIGHT
+		&& points_width.is_finite()
+		&& points_height.is_finite()
+		&& points_width > 0.0
+		&& points_height > 0.0
+}
+
+fn validate_picker_result(picked: &SCPickerResult) -> Result<SCContentFilter, &'static str> {
+	let (width, height) = picked.pixel_size();
+	let (points_width, points_height) = picked.size();
+	if !valid_picker_dimensions(width, height, points_width, points_height) {
+		return Err("Selected screen or window is unavailable or too large");
+	}
+	Ok(picked.filter())
+}
+
+fn static_filter(source: SourceId) -> Result<SCContentFilter, &'static str> {
+	match source {
+		SourceId::Display(id) => {
+			let content =
+				SCShareableContent::get().map_err(|_| "Screen recording permission denied")?;
+			let display = content
+				.displays()
+				.into_iter()
+				.find(|display| u64::from(display.display_id()) == id)
+				.ok_or("Selected display is no longer available")?;
+			if display.width() > MAX_SOURCE_WIDTH || display.height() > MAX_SOURCE_HEIGHT {
+				return Err("Selected display is too large to capture");
+			}
+			Ok(SCContentFilter::create()
+				.with_display(&display)
+				.with_excluding_windows(&[])
+				.build())
+		}
+		SourceId::Window(id) => {
+			let content =
+				SCShareableContent::get().map_err(|_| "Screen recording permission denied")?;
+			let window = content
+				.windows()
+				.into_iter()
+				.find(|window| u64::from(window.window_id()) == id)
+				.ok_or("Selected window is no longer available")?;
+			let size = window.frame().size;
+			if !window.is_on_screen()
+				|| window.window_layer() != 0
+				|| !size.width.is_finite()
+				|| !size.height.is_finite()
+				|| size.width <= 0.0
+				|| size.height <= 0.0
+				|| size.width > f64::from(MAX_SOURCE_WIDTH)
+				|| size.height > f64::from(MAX_SOURCE_HEIGHT)
+			{
+				return Err("Selected window is unavailable or too large");
+			}
+			Ok(SCContentFilter::create().with_window(&window).build())
+		}
+		#[allow(unreachable_patterns)] // Portal may be absent from platform-scoped models.
+		_ => Err("The desktop screen picker is available only on Linux"),
+	}
+}
+
+fn stream_configuration(
+	settings: Settings,
+	capture_audio: bool,
+) -> Result<SCStreamConfiguration, &'static str> {
+	if settings.width == 0
+		|| settings.height == 0
+		|| settings.width > MAX_FRAME_WIDTH
+		|| settings.height > MAX_FRAME_HEIGHT
+		|| settings.fps == 0
+	{
+		return Err("Invalid screen capture settings");
+	}
+	let mut config = SCStreamConfiguration::new()
+		.with_width(settings.width)
+		.with_height(settings.height)
+		.with_pixel_format(PixelFormat::BGRA)
+		.with_preserves_aspect_ratio(true)
+		.with_scales_to_fit(true)
+		.with_shows_cursor(settings.cursor)
+		.with_fps(settings.fps)
+		.with_queue_depth(3);
+	if capture_audio {
+		// Serein's own playback is excluded so the call is not echoed into the stream.
+		config = config
+			.with_captures_audio(true)
+			.with_sample_rate(48_000)
+			.with_channel_count(2)
+			.with_excludes_current_process_audio(true);
+	}
+	if !config.preserves_aspect_ratio() {
+		return Err("Screen sharing requires macOS 14 or newer");
+	}
+	Ok(config)
+}
+// [serein-audio-fork] end
+
+fn choose_with_system_picker(
+	stop: &AtomicBool,
+	teardown: &AtomicBool,
+) -> Result<SCContentFilter, &'static str> {
+	let config = picker_configuration()?; // [serein-audio-fork]
 	let (send, receive) = mpsc::sync_channel(1);
 	SCContentSharingPicker::show(&config, move |outcome| {
 		let result = match outcome {
@@ -168,21 +282,13 @@ fn choose_with_system_picker(
 		SCContentSharingPicker::deactivate();
 	}
 	let picked = result?;
-	let (width, height) = picked.pixel_size();
-	let (points_width, points_height) = picked.size();
-	if width == 0
-		|| height == 0
-		|| width > MAX_SOURCE_WIDTH
-		|| height > MAX_SOURCE_HEIGHT
-		|| !points_width.is_finite()
-		|| !points_height.is_finite()
-		|| points_width <= 0.0
-		|| points_height <= 0.0
-	{
+	// [serein-audio-fork] begin
+	let filter = validate_picker_result(&picked);
+	if filter.is_err() {
 		SCContentSharingPicker::deactivate();
-		return Err("Selected screen or window is unavailable or too large");
 	}
-	Ok(picked.filter())
+	filter
+	// [serein-audio-fork] end
 }
 
 struct Handler {
@@ -403,7 +509,20 @@ impl Drop for PickerSession {
 	}
 }
 
+// [serein-audio-fork] begin
+pub(crate) enum PickerUpdate {
+	Picked(Result<SCContentFilter, &'static str>),
+	Cancelled,
+	Failed(&'static str),
+}
+// [serein-audio-fork] end
+
 pub(crate) struct Capture {
+	// [serein-audio-fork] begin
+	picker_observer: Option<SCPickerSubscription>,
+	picker_updates: Option<mpsc::Receiver<PickerUpdate>>,
+	capture_audio: bool,
+	// [serein-audio-fork] end
 	stream: SCStream,
 	_system_picker: PickerSession,
 }
@@ -419,79 +538,14 @@ impl Capture {
 		teardown: Arc<AtomicBool>,
 	) -> Result<Self, &'static str> {
 		initialize();
-		if settings.width == 0
-			|| settings.height == 0
-			|| settings.width > MAX_FRAME_WIDTH
-			|| settings.height > MAX_FRAME_HEIGHT
-			|| settings.fps == 0
-		{
-			return Err("Invalid screen capture settings");
-		}
+		let capture_audio = audio.is_some(); // [serein-audio-fork]
+		let config = stream_configuration(settings, capture_audio)?; // [serein-audio-fork]
 		// Own the picker before selection so every later error/cancellation deactivates it.
 		let system_picker = PickerSession(settings.source == SourceId::SystemPicker);
 		let filter = match settings.source {
 			SourceId::SystemPicker => choose_with_system_picker(&stop, &teardown)?,
-			SourceId::Display(id) => {
-				let content =
-					SCShareableContent::get().map_err(|_| "Screen recording permission denied")?;
-				let display = content
-					.displays()
-					.into_iter()
-					.find(|display| u64::from(display.display_id()) == id)
-					.ok_or("Selected display is no longer available")?;
-				if display.width() > MAX_SOURCE_WIDTH || display.height() > MAX_SOURCE_HEIGHT {
-					return Err("Selected display is too large to capture");
-				}
-				SCContentFilter::create()
-					.with_display(&display)
-					.with_excluding_windows(&[])
-					.build()
-			}
-			SourceId::Window(id) => {
-				let content =
-					SCShareableContent::get().map_err(|_| "Screen recording permission denied")?;
-				let window = content
-					.windows()
-					.into_iter()
-					.find(|window| u64::from(window.window_id()) == id)
-					.ok_or("Selected window is no longer available")?;
-				let size = window.frame().size;
-				if !window.is_on_screen()
-					|| window.window_layer() != 0
-					|| !size.width.is_finite()
-					|| !size.height.is_finite()
-					|| size.width <= 0.0
-					|| size.height <= 0.0
-					|| size.width > f64::from(MAX_SOURCE_WIDTH)
-					|| size.height > f64::from(MAX_SOURCE_HEIGHT)
-				{
-					return Err("Selected window is unavailable or too large");
-				}
-				SCContentFilter::create().with_window(&window).build()
-			}
-			#[allow(unreachable_patterns)] // Portal may be absent from platform-scoped models.
-			_ => return Err("The desktop screen picker is available only on Linux"),
+			other => static_filter(other)?, // [serein-audio-fork]
 		};
-		let mut config = SCStreamConfiguration::new()
-			.with_width(settings.width)
-			.with_height(settings.height)
-			.with_pixel_format(PixelFormat::BGRA)
-			.with_preserves_aspect_ratio(true)
-			.with_scales_to_fit(true)
-			.with_shows_cursor(settings.cursor)
-			.with_fps(settings.fps)
-			.with_queue_depth(3);
-		if audio.is_some() {
-			// Serein's own playback is excluded so the call is not echoed into the stream.
-			config = config
-				.with_captures_audio(true)
-				.with_sample_rate(48_000)
-				.with_channel_count(2)
-				.with_excludes_current_process_audio(true);
-		}
-		if !config.preserves_aspect_ratio() {
-			return Err("Screen sharing requires macOS 14 or newer");
-		}
 		if stop.load(Ordering::Acquire) {
 			return Err("Screen sharing cancelled");
 		}
@@ -529,11 +583,86 @@ impl Capture {
 		stream
 			.start_capture()
 			.map_err(|_| "Screen capture could not be started")?;
+		// [serein-audio-fork] begin
+		let (picker_observer, picker_updates) = if settings.source == SourceId::SystemPicker {
+			let stream_id = stream.identity();
+			let (picker_send, picker_receive) = mpsc::sync_channel(2);
+			let subscription = SCContentSharingPicker::add_observer(move |event| match event {
+				SCPickerEvent::Updated { result, stream }
+					if stream.is_none_or(|id| id == stream_id) =>
+				{
+					let _ =
+						picker_send.try_send(PickerUpdate::Picked(validate_picker_result(&result)));
+				}
+				SCPickerEvent::Cancelled { stream } if stream.is_none_or(|id| id == stream_id) => {
+					let _ = picker_send.try_send(PickerUpdate::Cancelled);
+				}
+				SCPickerEvent::Failed(_) => {
+					let _ = picker_send.try_send(PickerUpdate::Failed(
+						"Could not open the macOS sharing picker",
+					));
+				}
+				_ => {}
+			});
+			if subscription.is_active() {
+				(Some(subscription), Some(picker_receive))
+			} else {
+				(None, None)
+			}
+		} else {
+			(None, None)
+		};
 		Ok(Self {
+			picker_observer,
+			picker_updates,
+			capture_audio,
 			stream,
 			_system_picker: system_picker,
 		})
+		// [serein-audio-fork] end
 	}
+
+	// [serein-audio-fork] begin
+	pub(crate) fn update_configuration(&self, settings: Settings) -> Result<(), &'static str> {
+		let config = stream_configuration(settings, self.capture_audio)?;
+		self.stream
+			.update_configuration(&config)
+			.map_err(|_| "Could not update screen capture quality")
+	}
+
+	pub(crate) fn update_content_filter(
+		&self,
+		filter: &SCContentFilter,
+	) -> Result<(), &'static str> {
+		self.stream
+			.update_content_filter(filter)
+			.map_err(|_| "Could not switch the shared screen or window")
+	}
+
+	pub(crate) fn update_static_source(&self, source: SourceId) -> Result<(), &'static str> {
+		let filter = static_filter(source)?;
+		self.update_content_filter(&filter)
+	}
+
+	pub(crate) fn present_source_picker(&self) -> Result<(), &'static str> {
+		if !self
+			.picker_observer
+			.as_ref()
+			.is_some_and(SCPickerSubscription::is_active)
+		{
+			return Err("Could not open the macOS sharing picker");
+		}
+		if let Some(updates) = &self.picker_updates {
+			while updates.try_recv().is_ok() {}
+		}
+		SCContentSharingPicker::present_for_stream(&self.stream);
+		Ok(())
+	}
+
+	pub(crate) fn poll_picker_update(&self) -> Option<PickerUpdate> {
+		self.picker_updates.as_ref()?.try_recv().ok()
+	}
+	// [serein-audio-fork] end
 }
 
 impl Drop for Capture {
@@ -544,10 +673,50 @@ impl Drop for Capture {
 
 #[cfg(test)]
 mod tests {
-	use super::{await_picker, content_pixels};
+	use super::{
+		MAX_SOURCE_HEIGHT, MAX_SOURCE_WIDTH, await_picker, content_pixels, picker_configuration,
+		valid_picker_dimensions,
+	};
 	use screencapturekit::cg::CGRect;
+	use screencapturekit::content_sharing_picker::{
+		SCContentSharingPicker, SCContentSharingPickerMode,
+	};
 	use std::sync::{atomic::AtomicBool, mpsc};
 	use std::time::{Duration, Instant};
+
+	// [serein-audio-fork] begin
+	#[test]
+	fn picker_configuration_enables_live_content_switching() {
+		if !SCContentSharingPicker::is_available() {
+			return;
+		}
+		let config = picker_configuration().unwrap();
+		assert!(config.allows_changing_selected_content());
+		let modes = config.allowed_picker_modes();
+		assert!(modes.contains(&SCContentSharingPickerMode::SingleDisplay));
+		assert!(modes.contains(&SCContentSharingPickerMode::SingleWindow));
+	}
+
+	#[test]
+	fn picker_dimension_validation_enforces_bounds() {
+		assert!(valid_picker_dimensions(1920, 1080, 960.0, 540.0));
+		assert!(!valid_picker_dimensions(0, 1080, 960.0, 540.0));
+		assert!(!valid_picker_dimensions(
+			MAX_SOURCE_WIDTH + 1,
+			1080,
+			960.0,
+			540.0
+		));
+		assert!(!valid_picker_dimensions(
+			1920,
+			MAX_SOURCE_HEIGHT + 1,
+			960.0,
+			540.0
+		));
+		assert!(!valid_picker_dimensions(1920, 1080, f64::NAN, 540.0));
+		assert!(!valid_picker_dimensions(1920, 1080, 960.0, 0.0));
+	}
+	// [serein-audio-fork] end
 
 	#[test]
 	fn system_picker_wait_is_bounded_and_rejects_results_after_teardown() {

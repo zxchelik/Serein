@@ -142,14 +142,14 @@ pub struct Worker {
 	status: Arc<Mutex<&'static str>>,
 	preview_visible: Arc<AtomicBool>,
 	captured: Arc<AtomicBool>,
-	#[cfg(target_os = "windows")]
+	#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 	updates: mpsc::SyncSender<Change>,
 }
 
 pub type ChangeResult = Result<(), Cow<'static, str>>;
 
 /// Commit capture or quality settings only after the replacement encoder is available.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "macos", test))] // [serein-audio-fork]
 fn install_live_encoder<T>(
 	current: &mut Option<T>,
 	replacement: Result<T, &'static str>,
@@ -161,11 +161,46 @@ fn install_live_encoder<T>(
 	Ok(())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 struct Change {
 	settings: Settings,
 	reply: mpsc::SyncSender<ChangeResult>,
 }
+
+// [serein-audio-fork] begin
+#[cfg(target_os = "macos")]
+struct PendingPickerChange {
+	request: Change,
+	deadline: Instant,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum MacosLiveAction {
+	Noop,
+	PresentSystemPicker,
+	ApplyDirect,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_reconfigure_action(
+	current: Settings,
+	requested: Settings,
+) -> Result<MacosLiveAction, &'static str> {
+	if requested.audio != current.audio || requested.cursor != current.cursor {
+		return Err("The live share's audio and cursor settings are fixed");
+	}
+	if requested.source == SourceId::SystemPicker
+		&& (requested == current || requested.source != current.source)
+	{
+		return Ok(MacosLiveAction::PresentSystemPicker);
+	}
+	if requested == current {
+		return Ok(MacosLiveAction::Noop);
+	}
+	Ok(MacosLiveAction::ApplyDirect)
+}
+// [serein-audio-fork] end
 
 #[cfg(target_os = "windows")]
 struct PreparedSource {
@@ -286,7 +321,7 @@ impl Worker {
 		};
 		let (worker_stop, worker_ready, worker_keyframe) =
 			(stop.clone(), ready.clone(), keyframe.clone());
-		#[cfg(target_os = "windows")]
+		#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 		let (updates, worker_updates) = mpsc::sync_channel(1);
 		let teardown = crate::teardown::Thread::start();
 		std::thread::Builder::new()
@@ -317,7 +352,7 @@ impl Worker {
 				#[cfg(not(target_os = "linux"))]
 				let result = encode_loop(
 					settings,
-					#[cfg(target_os = "windows")]
+					#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 					worker_updates,
 					worker_stop,
 					worker_ready,
@@ -354,7 +389,7 @@ impl Worker {
 				status,
 				preview_visible,
 				captured,
-				#[cfg(target_os = "windows")]
+				#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 				updates,
 			},
 			Video {
@@ -374,11 +409,18 @@ impl Worker {
 		&self,
 		settings: Settings,
 	) -> Result<mpsc::Receiver<ChangeResult>, &'static str> {
-		#[cfg(target_os = "windows")]
+		// [serein-audio-fork] begin
+		#[cfg(any(target_os = "windows", target_os = "macos"))]
 		{
-			if !settings.valid()
-				|| !matches!(settings.source, SourceId::Display(_) | SourceId::Window(_))
-			{
+			let valid_source = if cfg!(target_os = "macos") {
+				matches!(
+					settings.source,
+					SourceId::SystemPicker | SourceId::Display(_) | SourceId::Window(_)
+				)
+			} else {
+				matches!(settings.source, SourceId::Display(_) | SourceId::Window(_))
+			};
+			if !settings.valid() || !valid_source {
 				return Err("Invalid screen share settings");
 			}
 			let (reply, result) = mpsc::sync_channel(1);
@@ -387,11 +429,12 @@ impl Worker {
 				.map_err(|_| "Could not update the current screen share")?;
 			Ok(result)
 		}
-		#[cfg(not(target_os = "windows"))]
+		#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 		{
 			let _ = settings;
 			Err("Changing a live share is unavailable on this platform")
 		}
+		// [serein-audio-fork] end
 	}
 
 	pub fn set_preview_visible(&self, visible: bool) {
@@ -459,7 +502,7 @@ fn capped_bitrate(preset: u32, kbps: Option<&str>) -> u32 {
 #[allow(clippy::too_many_arguments)] // Media outputs of one explicitly started capture.
 fn encode_loop(
 	settings: Settings,
-	#[cfg(target_os = "windows")] updates: mpsc::Receiver<Change>,
+	#[cfg(any(target_os = "windows", target_os = "macos"))] updates: mpsc::Receiver<Change>, // [serein-audio-fork]
 	stop: Arc<AtomicBool>,
 	ready: Arc<AtomicBool>,
 	keyframe: Arc<AtomicBool>,
@@ -491,25 +534,29 @@ fn encode_loop(
 	)?;
 	// The worker's stop also reaches a pending macOS picker, so call teardown closes it now.
 	#[cfg(not(target_os = "windows"))]
-	let _native = capture::Capture::start(
+	let native = capture::Capture::start(
 		settings,
 		raw_send,
 		audio,
 		capture_stop.clone(),
 		ready.clone(),
-		audio_epoch,
+		audio_epoch.clone(), // [serein-audio-fork]
 		stop.clone(),
 	)?;
+	#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+	let _ = &native;
 	let mut encoding = None;
-	#[cfg(target_os = "windows")]
+	#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 	let mut settings = settings;
 	#[cfg(target_os = "windows")]
 	let mut source_change: Option<SourceChange> = None;
+	#[cfg(target_os = "macos")] // [serein-audio-fork]
+	let mut pending_picker: Option<PendingPickerChange> = None;
 	let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(15));
 	#[cfg(not(target_os = "windows"))]
 	let mut next_frame = Instant::now();
 	#[cfg(not(target_os = "windows"))]
-	let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
+	let mut interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps)); // [serein-audio-fork]
 	let mut latest_frame = None;
 	let mut preview_shown = preview_visible.load(Ordering::Acquire);
 
@@ -620,6 +667,114 @@ fn encode_loop(
 		};
 		#[cfg(not(target_os = "windows"))]
 		let incoming = {
+			// [serein-audio-fork] begin
+			#[cfg(target_os = "macos")]
+			{
+				if pending_picker
+					.as_ref()
+					.is_some_and(|pending| Instant::now() >= pending.deadline)
+				{
+					let pending = pending_picker.take().expect("timed out picker change");
+					let _ = pending.request.reply.try_send(Err(
+						"Screen sharing picker timed out; share again to retry".into(),
+					));
+					wake();
+				}
+				while let Some(event) = native.poll_picker_update() {
+					match event {
+						capture::PickerUpdate::Picked(Ok(filter)) => {
+							if let Some(pending) = pending_picker.take() {
+								let result = apply_macos_live_change(
+									&native,
+									&raw,
+									&mut encoding,
+									&mut settings,
+									&mut interval,
+									&mut next_frame,
+									&mut latest_frame,
+									&bitrate,
+									&audio_epoch,
+									&keyframe,
+									pending.request.settings,
+									Some(&filter),
+								);
+								let _ = pending.request.reply.try_send(result);
+								wake();
+							} else if native.update_content_filter(&filter).is_ok() {
+								// User switched content via the macOS system menu bar picker.
+								audio_epoch.fetch_add(1, Ordering::AcqRel);
+								while raw.try_recv().is_ok() {}
+								latest_frame = None;
+								keyframe.store(true, Ordering::Release);
+								wake();
+							}
+						}
+						capture::PickerUpdate::Picked(Err(error))
+						| capture::PickerUpdate::Failed(error) => {
+							if let Some(pending) = pending_picker.take() {
+								let _ = pending.request.reply.try_send(Err(error.into()));
+								wake();
+							}
+						}
+						capture::PickerUpdate::Cancelled => {
+							if let Some(pending) = pending_picker.take() {
+								let _ = pending
+									.request
+									.reply
+									.try_send(Err("Screen sharing cancelled".into()));
+								wake();
+							}
+						}
+					}
+				}
+				if pending_picker.is_none()
+					&& let Ok(request) = updates.try_recv()
+				{
+					match macos_reconfigure_action(settings, request.settings) {
+						Err(error) => {
+							let _ = request.reply.try_send(Err(error.into()));
+							wake();
+						}
+						Ok(MacosLiveAction::Noop) => {
+							let _ = request.reply.try_send(Ok(()));
+							wake();
+						}
+						Ok(MacosLiveAction::PresentSystemPicker) => {
+							match native.present_source_picker() {
+								Ok(()) => {
+									pending_picker = Some(PendingPickerChange {
+										request,
+										deadline: Instant::now() + Duration::from_secs(120),
+									});
+								}
+								Err(error) => {
+									let _ = request.reply.try_send(Err(error.into()));
+								}
+							}
+							wake();
+						}
+						Ok(MacosLiveAction::ApplyDirect) => {
+							let result = apply_macos_live_change(
+								&native,
+								&raw,
+								&mut encoding,
+								&mut settings,
+								&mut interval,
+								&mut next_frame,
+								&mut latest_frame,
+								&bitrate,
+								&audio_epoch,
+								&keyframe,
+								request.settings,
+								None,
+							);
+							let _ = request.reply.try_send(result);
+							wake();
+						}
+					}
+				}
+			}
+			// [serein-audio-fork] end
 			if capture_stop.load(Ordering::Acquire) {
 				return Err("The selected screen or window stopped sharing".into());
 			}
@@ -747,7 +902,7 @@ fn encode_loop(
 			// A slow encode delays delivery without changing the picture's media timestamp.
 			timestamp: (now.duration_since(origin).as_micros() * 90 / 1000) as u32,
 			keyframe: is_keyframe,
-			settings: cfg!(target_os = "windows").then_some(settings),
+			settings: cfg!(any(target_os = "windows", target_os = "macos")).then_some(settings), // [serein-audio-fork]
 		};
 		if send.try_send(frame).is_err() {
 			keyframe.store(true, Ordering::Release);
@@ -757,6 +912,74 @@ fn encode_loop(
 	capture_stop.store(true, Ordering::Release);
 	Ok(())
 }
+
+// [serein-audio-fork] begin
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+fn apply_macos_live_change(
+	native: &capture::Capture,
+	raw: &mpsc::Receiver<RawFrame>,
+	encoding: &mut Option<ScreenEncoder>,
+	settings: &mut Settings,
+	interval: &mut Duration,
+	next_frame: &mut Instant,
+	latest_frame: &mut Option<RawFrame>,
+	bitrate: &AtomicU32,
+	audio_epoch: &AtomicU64,
+	keyframe: &AtomicBool,
+	chosen: Settings,
+	new_filter: Option<&screencapturekit::prelude::SCContentFilter>,
+) -> ChangeResult {
+	let quality_changed = chosen.width != settings.width
+		|| chosen.height != settings.height
+		|| chosen.fps != settings.fps;
+	let source_changed = new_filter.is_some() || chosen.source != settings.source;
+
+	if quality_changed {
+		if encoding.is_some() {
+			let replacement =
+				ScreenEncoder::prepare_live_change(chosen, encoder_bitrate(bitrate, chosen), None);
+			let config_result = replacement.and_then(|encoder| {
+				native.update_configuration(chosen)?;
+				Ok(encoder)
+			});
+			install_live_encoder(encoding, config_result, || {
+				settings.width = chosen.width;
+				settings.height = chosen.height;
+				settings.fps = chosen.fps;
+				*interval = Duration::from_secs_f64(1.0 / f64::from(chosen.fps));
+				*next_frame = Instant::now();
+				*latest_frame = None;
+				keyframe.store(true, Ordering::Release);
+			})?;
+		} else {
+			native.update_configuration(chosen)?;
+			settings.width = chosen.width;
+			settings.height = chosen.height;
+			settings.fps = chosen.fps;
+			*interval = Duration::from_secs_f64(1.0 / f64::from(chosen.fps));
+			*next_frame = Instant::now();
+			*latest_frame = None;
+			keyframe.store(true, Ordering::Release);
+		}
+	}
+
+	if let Some(filter) = new_filter {
+		native.update_content_filter(filter)?;
+	} else if chosen.source != settings.source {
+		native.update_static_source(chosen.source)?;
+	}
+
+	if source_changed {
+		settings.source = chosen.source;
+		audio_epoch.fetch_add(1, Ordering::AcqRel);
+		while raw.try_recv().is_ok() {}
+		*latest_frame = None;
+		keyframe.store(true, Ordering::Release);
+	}
+	Ok(())
+}
+// [serein-audio-fork] end
 
 #[cfg(not(target_os = "linux"))]
 fn encoder_bitrate(bitrate: &AtomicU32, settings: Settings) -> u32 {
@@ -796,7 +1019,7 @@ struct ScreenEncoder {
 
 #[cfg(not(target_os = "linux"))]
 impl ScreenEncoder {
-	#[cfg(target_os = "windows")]
+	#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 	fn prepare_live_change(
 		settings: Settings,
 		bitrate: u32,
@@ -1182,7 +1405,7 @@ mod tests {
 			status: Arc::new(Mutex::new("")),
 			preview_visible: Arc::new(AtomicBool::new(true)),
 			captured: Arc::new(AtomicBool::new(false)),
-			#[cfg(target_os = "windows")]
+			#[cfg(any(target_os = "windows", target_os = "macos"))] // [serein-audio-fork]
 			updates: mpsc::sync_channel(1).0,
 		};
 		assert!(worker.take_preview().is_some());
@@ -1259,4 +1482,54 @@ mod tests {
 		assert_eq!(nv12, [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10, 12]);
 		assert!(i420_to_nv12(&[0; 4], &[0; 2], &[0; 2], &mut [0; 8]).is_err());
 	}
+
+	// [serein-audio-fork] begin
+	#[test]
+	fn macos_live_reconfigure_classifies_picker_quality_and_fixed_settings() {
+		let current = Settings {
+			source: SourceId::SystemPicker,
+			width: 1920,
+			height: 1080,
+			fps: 30,
+			cursor: true,
+			audio: true,
+		};
+		assert_eq!(
+			macos_reconfigure_action(current, current),
+			Ok(MacosLiveAction::PresentSystemPicker)
+		);
+		assert_eq!(
+			macos_reconfigure_action(current, Settings { fps: 60, ..current }),
+			Ok(MacosLiveAction::ApplyDirect)
+		);
+		assert_eq!(
+			macos_reconfigure_action(
+				current,
+				Settings {
+					audio: false,
+					..current
+				}
+			),
+			Err("The live share's audio and cursor settings are fixed")
+		);
+		let display = Settings {
+			source: SourceId::Display(1),
+			..current
+		};
+		assert_eq!(
+			macos_reconfigure_action(display, display),
+			Ok(MacosLiveAction::Noop)
+		);
+		assert_eq!(
+			macos_reconfigure_action(
+				display,
+				Settings {
+					source: SourceId::Window(2),
+					..display
+				}
+			),
+			Ok(MacosLiveAction::ApplyDirect)
+		);
+	}
+	// [serein-audio-fork] end
 }

@@ -112,7 +112,12 @@ impl ScreenUi {
 			return;
 		};
 		if let Some(settings) = applied {
-			let title = self.selected_source().map(|source| source.name.clone());
+			// [serein-audio-fork] begin
+			let title = self
+				.selected_source()
+				.filter(|source| !matches!(source.id, SourceId::SystemPicker | SourceId::Portal))
+				.map(|source| source.name.clone());
+			// [serein-audio-fork] end
 			if let Some(share) = &mut self.started {
 				if Some(settings.source) != previous.source {
 					share.title = title;
@@ -330,7 +335,12 @@ impl ScreenUi {
 				self.quality_controls(ui);
 			});
 			dialog.footer(|ui| {
-				let changed = previous != self.selection() && self.settings().is_some();
+				// [serein-audio-fork] begin
+				let repick_system_source =
+					cfg!(target_os = "macos") && self.selected == Some(SourceId::SystemPicker);
+				let changed = (previous != self.selection() || repick_system_source)
+					&& self.settings().is_some();
+				// [serein-audio-fork] end
 				ui.add_enabled_ui(changed, |ui| {
 					apply = crate::dialog::action(
 						ui,
@@ -881,4 +891,36 @@ mod tests {
 		let settings = picker.settings().unwrap();
 		assert_eq!((settings.width, settings.height), (2560, 1440));
 	}
+
+	// [serein-audio-fork] begin
+	#[test]
+	fn macos_system_picker_live_reconfigure_keeps_placeholder_title_unset() {
+		let mut picker = ScreenUi {
+			sources: vec![Source {
+				id: SourceId::SystemPicker,
+				name: "Choose with the macOS system picker".into(),
+				width: 0,
+				height: 0,
+				refresh_hz: 0,
+			}],
+			selected: Some(SourceId::SystemPicker),
+			sharing: true,
+			started: Some(LiveShare {
+				title: None,
+				height: 1080,
+				fps: 30,
+			}),
+			..Default::default()
+		};
+		picker.align_quality();
+		picker.edit_settings();
+		picker.fps = 60;
+		let settings = picker.settings().unwrap();
+		picker.open = false;
+		picker.finish_settings_change(Some(settings));
+		let share = picker.started.unwrap();
+		assert_eq!(share.title, None);
+		assert_eq!((share.height, share.fps), (1080, 60));
+	}
+	// [serein-audio-fork] end
 }

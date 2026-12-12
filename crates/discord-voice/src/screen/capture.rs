@@ -44,7 +44,7 @@ mod imp;
 mod imp;
 
 #[cfg(target_os = "macos")]
-pub(crate) use imp::{Capture, sources};
+pub(crate) use imp::{Capture, PickerUpdate, sources}; // [serein-audio-fork]
 #[cfg(target_os = "windows")]
 pub(super) use imp::{Session, sources};
 

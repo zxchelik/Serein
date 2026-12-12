@@ -5736,7 +5736,8 @@ impl MessagingUi {
 							"Stop streaming",
 						)
 						.clicked();
-						if cfg!(target_os = "windows") {
+						if cfg!(any(target_os = "windows", target_os = "macos")) {
+							// [serein-audio-fork]
 							edit_settings = ui
 								.add_enabled_ui(!self.screen.applying_settings(), |ui| {
 									crate::icons::button(

@@ -4,19 +4,19 @@
 - [x] Install stock macOS ARM64 release (`/Applications/Serein.app`, `v1.0.0-nightly.20261210.125`).
 - [x] Clone `ViceVerse-cz/Serein` into `/Users/misha/Projects/serein-custom` with `upstream` + `origin` remotes and `fork` branch.
 - [x] Write `SPEC.md`, `ROADMAP.md`, `FORK_README.md`, `AGENTS.override.md`, and `scripts/sync_upstream.sh`.
-- [ ] Push fork to GitHub (`zxchelik/Serein`) once `gh auth login` / GitHub Fork is created.
+- [x] Push fork to GitHub (`zxchelik/Serein`) once `gh auth login` / GitHub Fork is created.
 - [ ] **Owner live check on stock Serein.app:**
   - Verify login, DMs/servers, voice channel audio quality (built-in `DeepFilterNet3` + `sonora` AEC3).
   - Verify macOS **Entire Screen («Весь экран»)** share with audio has **zero echo** without BlackHole.
   - Confirm stock Serein is comfortable enough as a daily driver before investing in Rust build + custom patches.
 
 ## M1A — Rust Toolchain & macOS Live Stream Source Switch *(Low-Token Sprint 1)*
-- [ ] Install pinned Rust toolchain (`rustup`, channel `1.100.1` from `rust-toolchain.toml`, `rustfmt`, `clippy`) and warm local Cargo build cache.
-- [ ] Verify clean baseline build (`cargo check --locked` / `cargo test -p discord-voice`).
-- [ ] Enable **live screen-share source switching on macOS** without stopping the Go Live stream:
+- [x] Install pinned Rust toolchain (`rustup`, channel `1.100.1` from `rust-toolchain.toml`, `rustfmt`, `clippy`) and warm local Cargo build cache.
+- [x] Verify clean baseline build (`cargo check --locked` / `cargo test -p discord-voice`).
+- [x] Enable **live screen-share source switching on macOS** without stopping the Go Live stream:
   - `crates/discord-voice/src/screen/capture_macos.rs` (`set_allows_changing_selected_content(true)` + live `SCStream::update_content_filter` / picker observer + audio/keyframe reset).
   - `crates/discord-voice/src/screen.rs` & `crates/ui/src/voice.rs` (wire live switch button on macOS).
-- [ ] Build & smoke-test macOS `.app` bundle (`cargo xtask package` or `cargo run --release`).
+- [x] Build & smoke-test macOS `.app` bundle (`cargo xtask package` or `cargo run --release`).
 
 ## M1B — `crates/dpdfnet` Crate & Outgoing Mic DPDFNet
 - [ ] Implement isolated workspace crate `crates/dpdfnet/`:
