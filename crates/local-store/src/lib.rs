@@ -160,6 +160,14 @@ pub struct AppPreferences {
 	pub expanded_folders: Vec<u64>,
 	/// Per-user voice volume overrides, bounded so one device preference stays small.
 	pub user_volumes: Vec<(u64, u16)>,
+	// [serein-audio-fork] begin
+	/// Global default speech denoiser for remote voices (Off by default; watched streams bypass it).
+	#[serde(default)]
+	pub incoming_suppression: model::voice_settings::IncomingSuppression,
+	/// Per-user incoming denoiser and Far-End AEC overrides, bounded to <= 64 entries.
+	#[serde(default)]
+	pub user_audio_processing: Vec<(u64, model::voice_settings::UserAudioProcessing)>,
+	// [serein-audio-fork] end
 	/// Voice participants silenced on this device only, bounded like the volume overrides.
 	pub muted_users: Vec<u64>,
 	/// Profile cosmetics shown on this device; older preferences show all of them.
@@ -230,6 +238,10 @@ impl Default for AppPreferences {
 			keybinds: Default::default(),
 			expanded_folders: Vec::new(),
 			user_volumes: Vec::new(),
+			// [serein-audio-fork] begin
+			incoming_suppression: Default::default(),
+			user_audio_processing: Vec::new(),
+			// [serein-audio-fork] end
 			muted_users: Vec::new(),
 			cosmetics: Default::default(),
 			image_cache: Default::default(),
@@ -262,6 +274,13 @@ impl AppPreferences {
 			&& self.expanded_folders.len() <= 256
 			&& self.user_volumes.len() <= 64
 			&& self.user_volumes.iter().all(|(_, volume)| *volume <= 200)
+			// [serein-audio-fork] begin
+			&& self.user_audio_processing.len() <= 64
+			&& self
+				.user_audio_processing
+				.iter()
+				.all(|(id, cfg)| *id != 0 && cfg.is_valid())
+			// [serein-audio-fork] end
 			&& self.muted_users.len() <= 64
 			&& self.grouped_plugins.len() <= 64
 			&& self
@@ -2560,6 +2579,38 @@ mod tests {
 			store.app_preferences().unwrap().keybinds.custom,
 			saved.keybinds.custom
 		);
+		// [serein-audio-fork] begin
+		let fork_prefs = AppPreferences {
+			incoming_suppression: model::voice_settings::IncomingSuppression::DpdfNet16k,
+			user_audio_processing: vec![(
+				77,
+				model::voice_settings::UserAudioProcessing {
+					suppression: Some(model::voice_settings::IncomingSuppression::DpdfNet48k),
+					far_end_aec: true,
+					aec_align_ms: 120,
+				},
+			)],
+			..Default::default()
+		};
+		store.save_app_preferences(&fork_prefs).unwrap();
+		let loaded_fork = store.app_preferences().unwrap();
+		assert_eq!(
+			loaded_fork.incoming_suppression,
+			fork_prefs.incoming_suppression
+		);
+		assert_eq!(
+			loaded_fork.user_audio_processing,
+			fork_prefs.user_audio_processing
+		);
+		let mut invalid_align = fork_prefs.clone();
+		invalid_align.user_audio_processing[0].1.aec_align_ms = 250;
+		assert!(!invalid_align.is_valid());
+		let mut too_many = AppPreferences::default();
+		too_many.user_audio_processing = (1..=65)
+			.map(|id| (id, model::voice_settings::UserAudioProcessing::default()))
+			.collect();
+		assert!(!too_many.is_valid());
+		// [serein-audio-fork] end
 		let mut value = AppPreferences {
 			language: Some("cs".into()),
 			notifications_enabled: true,

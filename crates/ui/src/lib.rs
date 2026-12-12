@@ -667,6 +667,11 @@ pub struct MessagingUi {
 	pub voice_output: Option<String>,
 	pub voice_gain: VoiceGain,
 	voice_user_volumes: Option<Box<[(u64, u16); 64]>>,
+	// [serein-audio-fork] begin
+	pub voice_incoming_suppression: model::voice_settings::IncomingSuppression,
+	voice_user_audio_processing:
+		Option<Box<[(u64, model::voice_settings::UserAudioProcessing); 64]>>,
+	// [serein-audio-fork] end
 	/// Speakers silenced on this device only; never sent to Discord.
 	voice_user_muted: Vec<u64>,
 	pub voice_refresh_devices: bool,

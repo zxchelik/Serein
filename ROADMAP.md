@@ -39,11 +39,11 @@
 - [x] Add synthetic echo-bleed regression tests (`ERLE >= 12 dB` across negative/zero/positive relative delays, double-talk preservation).
 
 ## M4 — UI Controls & Persistence
-- [ ] Add `UserAudioProcessing` persistence in `crates/local-store/src/lib.rs` (bounded `<= 64` entries, synced across restarts like `user_volumes`).
-- [ ] Add per-user right-click controls in `crates/ui/src/voice.rs` (next to `User volume`):
+- [x] Add `UserAudioProcessing` persistence in `crates/local-store/src/lib.rs` (bounded `<= 64` entries, synced across restarts like `user_volumes`).
+- [x] Add per-user right-click controls in `crates/ui/src/voice.rs` (next to `User volume`):
   - Incoming denoiser selector (`Default`, `Off`, `DPDFNet 48k`, `DPDFNet 16k`, `DeepFilterNet3`)
   - Toggle: **Cancel stream/speaker echo (Far-End AEC)** + alignment slider (`0–200 ms`)
-- [ ] Add `DPDFNet 48k HR` / `DPDFNet 16k Baseline` and global default `Incoming voice denoise` (default `Off`) to Voice Settings UI.
+- [x] Add `DPDFNet 48k HR` / `DPDFNet 16k Baseline` and global default `Incoming voice denoise` (default `Off`) to Voice Settings UI.
 
 ## M5 — macOS Packaging, Upstream Sync Automation & Release
 - [ ] Bundle optimized `.onnx` models into `Serein.app/Contents/Resources/models/` via `cargo xtask package`.

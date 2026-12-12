@@ -10,7 +10,10 @@ use egui::RichText;
 use model::{
 	Id,
 	server_admin::VoiceChange,
-	voice_settings::{CameraFrameRate, InputProfile, MicrophoneQuality, NoiseSuppression},
+	voice_settings::{
+		CameraFrameRate, IncomingSuppression, InputProfile, MicrophoneQuality, NoiseSuppression,
+		UserAudioProcessing,
+	}, // [serein-audio-fork]
 };
 
 /// Local mutes share the 64 per-user volume slots sent to the mixer.
@@ -274,6 +277,86 @@ impl MessagingUi {
 		values[index] = (user.0, volume);
 	}
 
+	// [serein-audio-fork] begin
+	/// Fixed per-user incoming audio processing overrides for the voice transport; zero IDs are unused.
+	pub fn voice_user_audio_processing(&self) -> [(u64, UserAudioProcessing); 64] {
+		self.voice_user_audio_processing
+			.as_deref()
+			.copied()
+			.unwrap_or([(0, UserAudioProcessing::default()); 64])
+	}
+
+	/// Non-default per-user incoming audio processing overrides, for persistence to device settings.
+	pub fn voice_user_audio_processing_overrides(&self) -> Vec<(u64, UserAudioProcessing)> {
+		self.voice_user_audio_processing
+			.as_deref()
+			.into_iter()
+			.flatten()
+			.filter(|(id, cfg)| *id != 0 && !cfg.is_default() && cfg.is_valid())
+			.copied()
+			.collect()
+	}
+
+	/// Restore persisted per-user incoming audio processing overrides at startup.
+	pub fn set_voice_user_audio_processing_overrides(
+		&mut self,
+		values: &[(u64, UserAudioProcessing)],
+	) {
+		let valid: Vec<_> = values
+			.iter()
+			.copied()
+			.filter(|(id, cfg)| *id != 0 && !cfg.is_default() && cfg.is_valid())
+			.take(64)
+			.collect();
+		if valid.is_empty() {
+			self.voice_user_audio_processing = None;
+			return;
+		}
+		let mut array = [(0u64, UserAudioProcessing::default()); 64];
+		for (slot, value) in array.iter_mut().zip(valid) {
+			*slot = value;
+		}
+		self.voice_user_audio_processing = Some(Box::new(array));
+	}
+
+	pub(super) fn voice_user_audio_processing_for(&self, user: Id) -> UserAudioProcessing {
+		self.voice_user_audio_processing
+			.as_deref()
+			.and_then(|values| values.iter().find(|(id, _)| *id == user.0))
+			.map_or_else(UserAudioProcessing::default, |(_, cfg)| *cfg)
+	}
+
+	pub(super) fn set_voice_user_audio_processing(
+		&mut self,
+		user: Id,
+		mut cfg: UserAudioProcessing,
+	) {
+		cfg.aec_align_ms = cfg.aec_align_ms.min(UserAudioProcessing::MAX_ALIGN_MS);
+		if cfg.is_default() {
+			if let Some(slot) = self
+				.voice_user_audio_processing
+				.as_deref_mut()
+				.and_then(|values| values.iter_mut().find(|(id, _)| *id == user.0))
+			{
+				*slot = (0, UserAudioProcessing::default());
+			}
+			return;
+		}
+		let values = self
+			.voice_user_audio_processing
+			.get_or_insert_with(|| Box::new([(0, UserAudioProcessing::default()); 64]));
+		let index = values
+			.iter()
+			.position(|(id, _)| *id == user.0)
+			.or_else(|| values.iter().position(|(id, _)| *id == 0))
+			.unwrap_or_else(|| {
+				values.rotate_left(1);
+				63
+			});
+		values[index] = (user.0, cfg);
+	}
+	// [serein-audio-fork] end
+
 	fn voice_participant_menu(
 		&mut self,
 		response: &egui::Response,
@@ -358,6 +441,53 @@ impl MessagingUi {
 							if reset { 100 } else { volume },
 						);
 					}
+					// [serein-audio-fork] begin
+					ui.separator();
+					let mut audio_cfg = self.voice_user_audio_processing_for(entry.participant.user);
+					let original_cfg = audio_cfg;
+					let suppression_label = match audio_cfg.suppression {
+						None => "Default",
+						Some(IncomingSuppression::Off) => "Off",
+						Some(IncomingSuppression::DpdfNet48k) => "DPDFNet 48k",
+						Some(IncomingSuppression::DpdfNet16k) => "DPDFNet 16k",
+						Some(IncomingSuppression::DeepFilterNet) => "DeepFilterNet3",
+					};
+					ui.label(
+						RichText::new("Incoming denoise")
+							.size(11.0)
+							.color(design::palette(ui).muted),
+					);
+					egui::ComboBox::from_id_salt(("voice-user-incoming-denoise", id))
+						.width(ui.available_width())
+						.selected_text(suppression_label)
+						.show_ui(ui, |ui| {
+							for (choice, label) in [
+								(None, "Default"),
+								(Some(IncomingSuppression::Off), "Off"),
+								(Some(IncomingSuppression::DpdfNet48k), "DPDFNet 48k"),
+								(Some(IncomingSuppression::DpdfNet16k), "DPDFNet 16k"),
+								(Some(IncomingSuppression::DeepFilterNet), "DeepFilterNet3"),
+							] {
+								ui.selectable_value(&mut audio_cfg.suppression, choice, label);
+							}
+						});
+					ui.checkbox(&mut audio_cfg.far_end_aec, "Cancel stream/speaker echo")
+						.on_hover_text(
+							"Removes this participant's watched stream audio bleeding through their mic without altering stream playback.",
+						);
+					if audio_cfg.far_end_aec {
+						let mut align_ms = audio_cfg.aec_align_ms;
+						ui.add(
+							egui::Slider::new(&mut align_ms, 0..=UserAudioProcessing::MAX_ALIGN_MS)
+								.step_by(10.0)
+								.text("Align ms"),
+						);
+						audio_cfg.aec_align_ms = align_ms;
+					}
+					if audio_cfg != original_cfg {
+						self.set_voice_user_audio_processing(entry.participant.user, audio_cfg);
+					}
+					// [serein-audio-fork] end
 					ui.separator();
 				}
 				let (guild, channel, user) = (entry.guild, entry.channel, entry.participant.user);
@@ -4769,6 +4899,41 @@ impl MessagingUi {
 				);
 			}
 			design::card_divider(ui);
+			// [serein-audio-fork] begin
+			let incoming_choices = [
+				(IncomingSuppression::Off, "Off"),
+				(IncomingSuppression::DpdfNet48k, "DPDFNet 48k HR"),
+				(IncomingSuppression::DpdfNet16k, "DPDFNet 16k"),
+				(IncomingSuppression::DeepFilterNet, "DeepFilterNet"),
+			];
+			design::row(
+				ui,
+				"Incoming voice denoise",
+				Some(
+					"Applies only to voices (watched stream audio is never denoised). Override per person via right-click.",
+				),
+				|ui| {
+					crate::design::Select::from_id_salt("voice-incoming-suppression")
+						.selected_text(
+							incoming_choices
+								.iter()
+								.find(|(value, _)| *value == self.voice_incoming_suppression)
+								.map_or("Off", |(_, label)| *label),
+						)
+						.width(ui.available_width().min(160.0))
+						.show_ui(ui, |ui| {
+							for (value, label) in incoming_choices {
+								ui.selectable_value(
+									&mut self.voice_incoming_suppression,
+									value,
+									label,
+								);
+							}
+						});
+				},
+			);
+			design::card_divider(ui);
+			// [serein-audio-fork] end
 			design::switch(
 				ui,
 				"voice-voice-processing-controls-echo-cancellation",
@@ -7314,6 +7479,46 @@ mod tests {
 		assert_eq!(view.voice_user_mutes().len(), MAX_USER_MUTES);
 		assert!(!view.voice_user_mutes().contains(&0));
 	}
+
+	// [serein-audio-fork] begin
+	#[test]
+	fn per_user_audio_processing_overrides_stay_bounded_and_round_trip() {
+		let mut view = MessagingUi::default();
+		assert!(view.voice_user_audio_processing_overrides().is_empty());
+		let cfg = UserAudioProcessing {
+			suppression: Some(IncomingSuppression::DpdfNet48k),
+			far_end_aec: true,
+			aec_align_ms: 120,
+		};
+		view.set_voice_user_audio_processing(Id(7), cfg);
+		assert_eq!(view.voice_user_audio_processing_for(Id(7)), cfg);
+		assert_eq!(view.voice_user_audio_processing_overrides(), vec![(7, cfg)]);
+
+		let mut restored = MessagingUi::default();
+		restored.set_voice_user_audio_processing_overrides(
+			&view.voice_user_audio_processing_overrides(),
+		);
+		assert_eq!(restored.voice_user_audio_processing_for(Id(7)), cfg);
+
+		// Resetting back to default clears the slot.
+		view.set_voice_user_audio_processing(Id(7), UserAudioProcessing::default());
+		assert!(view.voice_user_audio_processing_overrides().is_empty());
+
+		// Bounded to 64 entries with FIFO eviction.
+		for id in 1..=70 {
+			view.set_voice_user_audio_processing(
+				Id(id),
+				UserAudioProcessing {
+					far_end_aec: true,
+					..Default::default()
+				},
+			);
+		}
+		assert_eq!(view.voice_user_audio_processing_overrides().len(), 64);
+		assert!(!view.voice_user_audio_processing_for(Id(1)).far_end_aec);
+		assert!(view.voice_user_audio_processing_for(Id(70)).far_end_aec);
+	}
+	// [serein-audio-fork] end
 
 	#[test]
 	fn voice_moderation_checks_permissions_source_and_reconciles_demo_actions() {

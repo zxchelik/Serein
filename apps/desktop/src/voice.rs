@@ -1327,6 +1327,10 @@ impl Voice {
 			live.audio
 				.set_gain(ui.voice_gain.input_percent, ui.voice_gain.output_percent);
 			let user_volumes = ui.voice_user_volumes();
+			// [serein-audio-fork] begin
+			let incoming_suppression = ui.voice_incoming_suppression;
+			let user_audio_processing = ui.voice_user_audio_processing();
+			// [serein-audio-fork] end
 			let stream_volume = ui.voice_stream_volume();
 			let output_volume = ui.voice_gain.output_percent;
 			let activity_threshold_db = ui
@@ -1342,6 +1346,10 @@ impl Voice {
 				if control.muted == muted
 					&& control.deafened == deafened
 					&& control.user_volumes == user_volumes
+					// [serein-audio-fork] begin
+					&& control.incoming_suppression == incoming_suppression
+					&& control.user_audio_processing == user_audio_processing
+					// [serein-audio-fork] end
 					&& control.stream_volume == stream_volume
 					&& control.output_volume == output_volume
 					&& control.activity_threshold_db == activity_threshold_db
@@ -1353,6 +1361,10 @@ impl Voice {
 					control.muted = muted;
 					control.deafened = deafened;
 					control.user_volumes = user_volumes;
+					// [serein-audio-fork] begin
+					control.incoming_suppression = incoming_suppression;
+					control.user_audio_processing = user_audio_processing;
+					// [serein-audio-fork] end
 					control.stream_volume = stream_volume;
 					control.output_volume = output_volume;
 					control.activity_threshold_db = activity_threshold_db;
@@ -2157,6 +2169,10 @@ impl Voice {
 			camera_rate: ui.voice_camera_rate,
 			deafened: false,
 			user_volumes: ui.voice_user_volumes(),
+			// [serein-audio-fork] begin
+			incoming_suppression: ui.voice_incoming_suppression,
+			user_audio_processing: ui.voice_user_audio_processing(),
+			// [serein-audio-fork] end
 			stream_volume: ui.voice_stream_volume(),
 			output_volume: ui.voice_gain.output_percent,
 			microphone: ui.voice_microphone_quality,
