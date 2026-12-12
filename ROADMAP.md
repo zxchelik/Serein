@@ -10,9 +10,10 @@
   - Verify macOS **Entire Screen («Весь экран»)** share with audio has **zero echo** without BlackHole.
   - Confirm stock Serein is comfortable enough as a daily driver before investing in Rust build + custom patches.
 
-## M1 — Rust Toolchain & `crates/dpdfnet` Crate
+## M1 — Rust Toolchain, macOS Live Stream Source Switch & `crates/dpdfnet`
 - [ ] Install pinned Rust toolchain (`rustup`, channel `1.100.1` from `rust-toolchain.toml`, `rustfmt`, `clippy`).
 - [ ] Verify clean baseline build (`cargo check` / `cargo test -p discord-voice`).
+- [ ] Enable **live screen-share source & quality switching on macOS** without stopping the stream (`crates/ui/src/voice.rs:5739`, `crates/discord-voice/src/screen.rs`, `capture_macos.rs` hot-swap `SCStream`).
 - [ ] Implement isolated workspace crate `crates/dpdfnet/`:
   - T=1 ONNX streaming engine (`ort`) supporting `dpdfnet2_48khz_hr_t1_fp32.onnx` (48 kHz) and `dpdfnet_baseline_t1_fp32.onnx` (16 kHz).
   - Vorbis STFT/OLA + click-free stateful 48↔16 kHz resampler.

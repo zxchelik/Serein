@@ -25,6 +25,10 @@ Using external virtual audio devices (`BlackHole 2ch` / `BlackHole 16ch`) with t
 4. **Superior Speech Denoising (`fast-dpdfnet` / DPDFNet):**
    Upstream Serein embeds pure-Rust `DeepFilterNet3` (`crates/deepfilternet/`). We add **`DPDFNet`** (`dpdfnet2_48khz_hr` 48 kHz + `dpdfnet_baseline` 16 kHz optimized via `suyash-singh101/fast-dpdfnet`) as a selectable denoiser alongside `DeepFilterNet3` for both outgoing microphone and opt-in per-user incoming voices (stronger suppression of competing background voices).
 
+5. **Live Screen-Share Source & Quality Switching on macOS (Without Stopping the Stream):**
+   Upstream Serein already implements live reconfiguration (`Request::Reconfigure`, `ScreenUi::show_live_settings`, `Worker::reconfigure`, `ScreenEncoder::prepare_live_change`) — but currently gates both the UI gear button (`crates/ui/src/voice.rs:5739`) and worker channel (`crates/discord-voice/src/screen.rs:377`) to `#[cfg(target_os = "windows")]`.
+   - **Solution in this fork:** Enable live `Reconfigure` on macOS (`#[cfg(any(target_os = "windows", target_os = "macos"))]`), swapping the `SCStream` capture in `capture_macos.rs` (wait for first frame on the new display/window → bump `audio_epoch` → swap encoder & force keyframe → stop old `SCStream`) so viewers stay connected without the stream restarting.
+
 ---
 
 ## 2. Soft-Fork Architecture & Minimal Upstream Surface
@@ -54,6 +58,8 @@ To keep syncing with future `ViceVerse-cz/Serein` releases effortless, **>90% of
      - **Incoming Denoise:** `Default (Off)` / `Off` / `DPDFNet 48k` / `DPDFNet 16k` / `DeepFilterNet3`
      - **Cancel Stream/Speaker Echo (Far-End AEC):** checkbox + optional alignment slider (`40–160 ms`)
    - Audio settings dropdown additions: `DPDFNet 48k HR` & `DPDFNet 16k Baseline` for microphone, plus global `Incoming voice denoise` default (default `Off`).
+   - Enable live stream settings gear button on macOS (`crates/ui/src/voice.rs:5739`).
+7. `crates/discord-voice/src/screen.rs` & `crates/discord-voice/src/screen/capture_macos.rs` — enable `Worker::reconfigure` on macOS so display/window source and resolution/FPS can be hot-swapped without ending the Go Live session.
 
 ---
 
