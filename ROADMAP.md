@@ -10,10 +10,15 @@
   - Verify macOS **Entire Screen («Весь экран»)** share with audio has **zero echo** without BlackHole.
   - Confirm stock Serein is comfortable enough as a daily driver before investing in Rust build + custom patches.
 
-## M1 — Rust Toolchain, macOS Live Stream Source Switch & `crates/dpdfnet`
-- [ ] Install pinned Rust toolchain (`rustup`, channel `1.100.1` from `rust-toolchain.toml`, `rustfmt`, `clippy`).
-- [ ] Verify clean baseline build (`cargo check` / `cargo test -p discord-voice`).
-- [ ] Enable **live screen-share source & quality switching on macOS** without stopping the stream (`crates/ui/src/voice.rs:5739`, `crates/discord-voice/src/screen.rs`, `capture_macos.rs` hot-swap `SCStream`).
+## M1A — Rust Toolchain & macOS Live Stream Source Switch *(Low-Token Sprint 1)*
+- [ ] Install pinned Rust toolchain (`rustup`, channel `1.100.1` from `rust-toolchain.toml`, `rustfmt`, `clippy`) and warm local Cargo build cache.
+- [ ] Verify clean baseline build (`cargo check --locked` / `cargo test -p discord-voice`).
+- [ ] Enable **live screen-share source switching on macOS** without stopping the Go Live stream:
+  - `crates/discord-voice/src/screen/capture_macos.rs` (`set_allows_changing_selected_content(true)` + live `SCStream::update_content_filter` / picker observer + audio/keyframe reset).
+  - `crates/discord-voice/src/screen.rs` & `crates/ui/src/voice.rs` (wire live switch button on macOS).
+- [ ] Build & smoke-test macOS `.app` bundle (`cargo xtask package` or `cargo run --release`).
+
+## M1B — `crates/dpdfnet` Crate & Outgoing Mic DPDFNet
 - [ ] Implement isolated workspace crate `crates/dpdfnet/`:
   - T=1 ONNX streaming engine (`ort`) supporting `dpdfnet2_48khz_hr_t1_fp32.onnx` (48 kHz) and `dpdfnet_baseline_t1_fp32.onnx` (16 kHz).
   - Vorbis STFT/OLA + click-free stateful 48↔16 kHz resampler.
