@@ -136,6 +136,10 @@ pub struct PlaybackFrame {
 	// Stream invalidation must not discard any other audio already mixed in.
 	pub(crate) mixed: bool,
 	pub(crate) lead: Lead,
+	// [serein-audio-fork] begin
+	/// Owner user ID of the watched stream that produced this frame (0 for call audio).
+	pub(crate) stream_owner: u64,
+	// [serein-audio-fork] end
 }
 
 /// Who owns a frame's first millisecond. The transport limiter delays audio by one
@@ -188,6 +192,7 @@ impl From<crate::Frame> for PlaybackFrame {
 			second_presentation: None,
 			mixed: false,
 			lead: Lead::Same,
+			stream_owner: 0, // [serein-audio-fork]
 		}
 	}
 }

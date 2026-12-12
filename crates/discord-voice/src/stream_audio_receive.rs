@@ -329,12 +329,18 @@ impl Audio {
 		let mut output = [0.0; 960];
 		let mut heard = false;
 		let mut presentation = None;
+		let mut stream_owner = 0; // [serein-audio-fork]
 		for source in &mut self.sources {
 			if let Some(frame) = source.pop(clock, now) {
 				heard = true;
 				if presentation.is_none() {
 					presentation = source.presentation.clone();
 				}
+				// [serein-audio-fork] begin
+				if stream_owner == 0 {
+					stream_owner = source.user;
+				}
+				// [serein-audio-fork] end
 				for (mixed, sample) in output.iter_mut().zip(frame) {
 					if sample.is_finite() {
 						*mixed += sample;
@@ -351,6 +357,7 @@ impl Audio {
 			lead: crate::presentation::Lead::Same,
 			samples: output,
 			presentation,
+			stream_owner, // [serein-audio-fork]
 		})
 	}
 }

@@ -760,11 +760,11 @@ async fn run_inner(
 						   if stalled {mixer.clear();output.reset();}
 						   let start = metrics.start();
 						   // [serein-audio-fork] begin
-						   let (frame,remote_audio)=mixer.pop_with_processing(&control.user_volumes, control.incoming_suppression, &control.user_audio_processing);
-						   // [serein-audio-fork] end
-		let extra=stream_playout.frames(&stream_audio,control.stream_volume,stalled);
+						   let (stream_frames, stream_refs, ref_count) = stream_playout.frames_with_refs(&stream_audio, control.stream_volume, stalled);
+						   let (frame,remote_audio)=mixer.pop_with_processing(&control.user_volumes, control.incoming_suppression, &control.user_audio_processing, &stream_refs[..ref_count]);
 		// Speaker volume precedes the limiter so boosting it cannot clip on the device.
-		let frame=output.process(crate::PlaybackFrame::mix(frame,extra),control.output_volume);
+		let frame=output.process(crate::PlaybackFrame::mix(frame, stream_frames.into_iter().flatten()), control.output_volume);
+						   // [serein-audio-fork] end
 						   metrics.finish(crate::diagnostics::Stage::Mix, start);
 						   if let Some(frame)=frame {drops = u64::from(playback.try_send(frame).is_err());}
 						   if !heard && remote_audio {heard=true;emit(Status::RemoteAudio).map_err(|_|"Call interface closed")?;}

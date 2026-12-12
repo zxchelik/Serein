@@ -2096,6 +2096,7 @@ mod tests {
 			second_presentation: None,
 			lead: crate::presentation::Lead::Same,
 			mixed: false,
+			stream_owner: 0, // [serein-audio-fork]
 		};
 		let frame = crate::PlaybackFrame::mix(
 			Some([0.125; 960]),
@@ -2122,6 +2123,7 @@ mod tests {
 			mixed: false,
 			second_presentation: None,
 			lead: crate::presentation::Lead::Same,
+			stream_owner: 0, // [serein-audio-fork]
 		};
 		let (mut send, receive) = rtrb::RingBuffer::new(8);
 		let mixed = crate::PlaybackFrame::mix(Some([0.2; 960]), Some(stream())).unwrap();
@@ -2193,6 +2195,7 @@ mod tests {
 			lead: crate::presentation::Lead::Same,
 			samples: [0.2; 960],
 			presentation: Some(clock.stamp(now)),
+			stream_owner: 0, // [serein-audio-fork]
 		})
 		.unwrap();
 		let mut playback = Playback::new(44_100, receive, rtrb::RingBuffer::new(8).0);
@@ -2212,6 +2215,7 @@ mod tests {
 			lead: crate::presentation::Lead::Same,
 			samples: [0.8; 960],
 			presentation: Some(clock.stamp(now)),
+			stream_owner: 0, // [serein-audio-fork]
 		})
 		.unwrap();
 		clock.reset();

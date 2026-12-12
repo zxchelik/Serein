@@ -9,6 +9,38 @@ pub(crate) type Sources = [Option<Receiver<PlaybackFrame>>; MAX_WATCHED_STREAMS]
 pub(crate) struct Bridges([Playout; MAX_WATCHED_STREAMS]);
 
 impl Bridges {
+	// [serein-audio-fork] begin
+	/// Collect watched stream playback frames together with pre-gain/pre-limiter mono
+	/// reference frames tagged by `stream_owner` for per-user Far-End AEC3.
+	pub fn frames_with_refs(
+		&mut self,
+		sources: &Sources,
+		volume: u16,
+		stalled: bool,
+	) -> (
+		[Option<PlaybackFrame>; MAX_WATCHED_STREAMS],
+		[(u64, crate::Frame); MAX_WATCHED_STREAMS],
+		usize,
+	) {
+		let mut frames = [const { None }; MAX_WATCHED_STREAMS];
+		let mut refs = [(0u64, [0.0_f32; 960]); MAX_WATCHED_STREAMS];
+		let mut ref_count = 0;
+		for (slot, (playout, source)) in self.0.iter_mut().zip(sources).enumerate() {
+			let Some(source) = source.as_ref() else {
+				continue;
+			};
+			let (frame, reference) = playout.next_with_reference(source, volume, true, stalled);
+			frames[slot] = frame;
+			if let Some(reference) = reference {
+				refs[ref_count] = reference;
+				ref_count += 1;
+			}
+		}
+		(frames, refs, ref_count)
+	}
+	// [serein-audio-fork] end
+
+	#[allow(dead_code)] // [serein-audio-fork]
 	pub fn frames<'a>(
 		&'a mut self,
 		sources: &'a Sources,
@@ -59,6 +91,17 @@ impl Playout {
 		enabled: bool,
 		stalled: bool,
 	) -> Option<PlaybackFrame> {
+		self.next_with_reference(source, volume, enabled, stalled).0 // [serein-audio-fork]
+	}
+
+	// [serein-audio-fork] begin
+	pub fn next_with_reference(
+		&mut self,
+		source: &Receiver<PlaybackFrame>,
+		volume: u16,
+		enabled: bool,
+		stalled: bool,
+	) -> (Option<PlaybackFrame>, Option<(u64, crate::Frame)>) {
 		// Both channels are bounded to eight 20 ms frames. Start with 40 ms of
 		// headroom so independently scheduled transport ticks can catch up without
 		// cutting an entire PCM frame or inserting silence. Device feedback includes
@@ -81,7 +124,7 @@ impl Playout {
 			if !muted {
 				self.gain.reset();
 			}
-			return None;
+			return (None, None);
 		}
 		// A queued stream may have been stopped, switched or rekeyed since arrival.
 		self.pending.retain(|frame| {
@@ -91,13 +134,13 @@ impl Playout {
 				.is_none_or(crate::Presentation::is_current)
 		});
 		if !self.started && self.pending.len() < 3 {
-			return None;
+			return (None, None);
 		}
 		let Some(mut frame) = self.pending.pop_front() else {
 			self.stats[1] += u64::from(self.started);
 			self.started = false;
 			self.gain.reset();
-			return None;
+			return (None, None);
 		};
 		self.started = true;
 		for sample in &mut frame.samples {
@@ -105,10 +148,13 @@ impl Playout {
 				*sample = 0.0;
 			}
 		}
+		// Capture pre-gain / pre-limiter reference before local stream volume scaling.
+		let reference = (frame.stream_owner != 0).then_some((frame.stream_owner, frame.samples));
 		self.gain
 			.apply(&mut frame.samples, crate::limiter::gain(volume));
-		Some(frame)
+		(Some(frame), reference)
 	}
+	// [serein-audio-fork] end
 }
 
 #[cfg(test)]
@@ -126,6 +172,7 @@ mod tests {
 				mixed: false,
 				second_presentation: None,
 				lead: crate::presentation::Lead::Same,
+				stream_owner: 0, // [serein-audio-fork]
 			})
 			.unwrap();
 		}

@@ -1,12 +1,136 @@
 //! Per-user incoming voice DSP pipeline (lazy-allocated, isolated from watched stream audio).
 //!
 //! Runs exclusively on remote participants' decoded voice frames inside `Mixer` on the voice
-//! worker thread. Watched Go Live stream audio (`stream_playout`) never enters this module.
+//! worker thread. Watched Go Live stream audio (`stream_playout`) never enters any denoiser;
+//! it is tapped only as a read-only mono reference for per-user Far-End AEC3.
 
-use crate::crypto::MAX_PARTICIPANTS;
+use crate::{Frame, crypto::MAX_PARTICIPANTS};
 use deepfilternet::DeepFilterNet;
 use dpdfnet::{DpdfModel, DpdfNet};
 use model::voice_settings::{IncomingSuppression, UserAudioProcessing};
+use sonora::{AudioProcessing, Config, StreamConfig, config::EchoCanceller};
+
+/// Fixed compile-time alignment ring buffer capacity: 250 ms at 48 kHz = 12,000 f32 samples (48 KB).
+const MAX_ALIGN_SAMPLES: usize = 250 * 48;
+
+/// Bounded causal delay ring buffer for aligning a remote participant's voice track behind
+/// their watched Go Live stream reference so Far-End AEC3 always sees a causal echo path.
+struct DelayLine {
+	buffer: Box<[f32; MAX_ALIGN_SAMPLES]>,
+	write: usize,
+	delay_samples: usize,
+}
+
+impl DelayLine {
+	fn new(align_ms: u16) -> Self {
+		let mut line = Self {
+			buffer: Box::new([0.0; MAX_ALIGN_SAMPLES]),
+			write: 0,
+			delay_samples: 0,
+		};
+		line.set_delay_ms(align_ms);
+		line
+	}
+
+	fn set_delay_ms(&mut self, align_ms: u16) {
+		let clamped = usize::from(align_ms.min(UserAudioProcessing::MAX_ALIGN_MS)) * 48;
+		if clamped != self.delay_samples {
+			self.buffer.fill(0.0);
+			self.write = 0;
+			self.delay_samples = clamped;
+		}
+	}
+
+	fn reset(&mut self) {
+		self.buffer.fill(0.0);
+		self.write = 0;
+	}
+
+	fn process_frame(&mut self, frame: &mut Frame) {
+		let delay = self.delay_samples;
+		if delay == 0 {
+			return;
+		}
+		for sample in frame.iter_mut() {
+			let input = *sample;
+			let read = (self.write + MAX_ALIGN_SAMPLES - delay) % MAX_ALIGN_SAMPLES;
+			*sample = self.buffer[read];
+			self.buffer[self.write] = input;
+			self.write = (self.write + 1) % MAX_ALIGN_SAMPLES;
+		}
+	}
+}
+
+/// Per-user Far-End AEC3 instance cancelling a remote participant's own watched stream audio
+/// bleeding from their speakers back into their microphone.
+struct FarEndAec {
+	processor: AudioProcessing,
+	delay: DelayLine,
+	align_ms: u16,
+}
+
+impl FarEndAec {
+	fn new(align_ms: u16) -> Self {
+		let processor = AudioProcessing::builder()
+			.config(Config {
+				echo_canceller: Some(EchoCanceller::default()),
+				..Default::default()
+			})
+			.capture_config(StreamConfig::new(48_000, 1))
+			.render_config(StreamConfig::new(48_000, 1))
+			.build();
+		Self {
+			processor,
+			delay: DelayLine::new(align_ms),
+			align_ms,
+		}
+	}
+
+	fn configure(&mut self, align_ms: u16) {
+		let align_ms = align_ms.min(UserAudioProcessing::MAX_ALIGN_MS);
+		if self.align_ms != align_ms {
+			self.align_ms = align_ms;
+			self.delay.set_delay_ms(align_ms);
+			self.reset_aec_only();
+		}
+	}
+
+	fn reset_aec_only(&mut self) {
+		let config = StreamConfig::new(48_000, 1);
+		self.processor.initialize(config, config, config, config);
+	}
+
+	fn reset(&mut self) {
+		self.delay.reset();
+		self.reset_aec_only();
+	}
+
+	fn process_frame(&mut self, voice: &mut Frame, reference: &Frame) {
+		// Delay the remote voice track so the digital stream reference reliably precedes
+		// acoustic speaker-to-mic bleed even when Go Live audio lags voice packets.
+		self.delay.process_frame(voice);
+		let mut render_out = [0.0_f32; 480];
+		let mut capture_out = [0.0_f32; 480];
+		for (ref_hop, voice_hop) in reference
+			.as_chunks::<480>()
+			.0
+			.iter()
+			.zip(voice.as_chunks_mut::<480>().0.iter_mut())
+		{
+			let _ = self
+				.processor
+				.process_render_f32(&[ref_hop], &mut [&mut render_out]);
+			let _ = self.processor.set_stream_delay_ms(0);
+			if self
+				.processor
+				.process_capture_f32(&[voice_hop], &mut [&mut capture_out])
+				.is_ok()
+			{
+				voice_hop.copy_from_slice(&capture_out);
+			}
+		}
+	}
+}
 
 enum DenoiserEngine {
 	DeepFilterNet(Box<DeepFilterNet>),
@@ -61,12 +185,13 @@ impl DenoiserEngine {
 struct UserDsp {
 	user: u64,
 	requested_mode: IncomingSuppression,
-	denoiser: DenoiserEngine,
+	denoiser: Option<DenoiserEngine>,
+	aec: Option<FarEndAec>,
 }
 
-/// Manages lazy, bounded per-user incoming DSP instances.
+/// Manages lazy, bounded per-user incoming DSP instances (Far-End AEC3 + speech denoiser).
 ///
-/// Untouched users (`IncomingSuppression::Off`) allocate zero denoisers and incur zero DSP cost.
+/// Untouched users (`Off` and `far_end_aec = false`) allocate zero DSP state and incur zero CPU.
 #[derive(Default)]
 pub(crate) struct IncomingDsp {
 	users: Vec<UserDsp>,
@@ -82,7 +207,12 @@ impl IncomingDsp {
 
 	pub(crate) fn clear(&mut self) {
 		for entry in &mut self.users {
-			entry.denoiser.reset();
+			if let Some(aec) = &mut entry.aec {
+				aec.reset();
+			}
+			if let Some(denoiser) = &mut entry.denoiser {
+				denoiser.reset();
+			}
 		}
 	}
 
@@ -91,74 +221,117 @@ impl IncomingDsp {
 		self.users.len()
 	}
 
-	/// Resolve the effective incoming suppression mode for `user`.
-	fn resolve_mode(
-		user: u64,
-		default_mode: IncomingSuppression,
-		overrides: &[(u64, UserAudioProcessing)],
-	) -> IncomingSuppression {
+	fn resolve_config(user: u64, overrides: &[(u64, UserAudioProcessing)]) -> UserAudioProcessing {
 		overrides
 			.iter()
 			.take(64)
 			.find(|(id, _)| *id == user && *id != 0)
-			.map_or(default_mode, |(_, cfg)| {
-				cfg.effective_suppression(default_mode)
-			})
+			.map_or_else(UserAudioProcessing::default, |(_, cfg)| *cfg)
+	}
+
+	/// Build the mono render reference frame for `user` from active watched streams.
+	fn collect_reference(user: u64, stream_refs: &[(u64, Frame)]) -> Frame {
+		let mut reference = [0.0_f32; 960];
+		let mut matched = false;
+		for (owner, samples) in stream_refs {
+			if *owner == user {
+				matched = true;
+				for (dst, &src) in reference.iter_mut().zip(samples) {
+					if src.is_finite() {
+						*dst += src;
+					}
+				}
+			}
+		}
+		if matched {
+			for sample in &mut reference {
+				*sample = sample.clamp(-1.0, 1.0);
+			}
+		}
+		reference
 	}
 
 	/// Process one 20 ms 48 kHz mono remote voice frame in place.
 	///
-	/// Returns `true` if a denoiser processed the frame, or `false` if bypassed (`Off`).
+	/// Order: causal delay + Far-End AEC3 (if enabled) → optional post-AEC speech denoiser.
+	/// Returns `true` if any DSP modified the frame, or `false` if bypassed.
 	pub(crate) fn process_user_frame(
 		&mut self,
 		user: u64,
-		frame: &mut [f32; 960],
+		frame: &mut Frame,
 		default_mode: IncomingSuppression,
 		overrides: &[(u64, UserAudioProcessing)],
+		stream_refs: &[(u64, Frame)],
 	) -> bool {
-		let mode = Self::resolve_mode(user, default_mode, overrides);
-		if mode == IncomingSuppression::Off {
+		let cfg = Self::resolve_config(user, overrides);
+		let mode = cfg.effective_suppression(default_mode);
+		if mode == IncomingSuppression::Off && !cfg.far_end_aec {
 			self.remove(user);
 			return false;
 		}
 
 		let index = if let Some(pos) = self.users.iter().position(|entry| entry.user == user) {
-			if self.users[pos].requested_mode != mode {
-				if let Some(denoiser) = DenoiserEngine::build(mode) {
-					self.users[pos].requested_mode = mode;
-					self.users[pos].denoiser = denoiser;
-				} else {
-					self.users.remove(pos);
-					return false;
+			let entry = &mut self.users[pos];
+			if entry.requested_mode != mode {
+				entry.requested_mode = mode;
+				entry.denoiser = DenoiserEngine::build(mode);
+			}
+			if cfg.far_end_aec {
+				match &mut entry.aec {
+					Some(aec) => aec.configure(cfg.aec_align_ms),
+					None => entry.aec = Some(FarEndAec::new(cfg.aec_align_ms)),
 				}
+			} else {
+				entry.aec = None;
 			}
 			pos
 		} else {
 			if self.users.len() >= Self::MAX_USERS {
 				return false;
 			}
-			let Some(denoiser) = DenoiserEngine::build(mode) else {
-				return false;
-			};
 			self.users.push(UserDsp {
 				user,
 				requested_mode: mode,
-				denoiser,
+				denoiser: DenoiserEngine::build(mode),
+				aec: cfg.far_end_aec.then(|| FarEndAec::new(cfg.aec_align_ms)),
 			});
 			self.users.len() - 1
 		};
 
+		for sample in frame.iter_mut() {
+			*sample = if sample.is_finite() {
+				sample.clamp(-1.0, 1.0)
+			} else {
+				0.0
+			};
+		}
+
 		let entry = &mut self.users[index];
-		for hop in frame.as_chunks_mut::<480>().0 {
-			for sample in hop.iter_mut() {
-				*sample = if sample.is_finite() {
-					sample.clamp(-1.0, 1.0)
-				} else {
-					0.0
-				};
+		if let Some(aec) = &mut entry.aec {
+			let reference = Self::collect_reference(user, stream_refs);
+			aec.process_frame(frame, &reference);
+		}
+
+		if let Some(denoiser) = &mut entry.denoiser {
+			for hop in frame.as_chunks_mut::<480>().0 {
+				for sample in hop.iter_mut() {
+					*sample = if sample.is_finite() {
+						sample.clamp(-1.0, 1.0)
+					} else {
+						0.0
+					};
+				}
+				denoiser.process_hop(hop);
+				for sample in hop.iter_mut() {
+					*sample = if sample.is_finite() {
+						sample.clamp(-1.0, 1.0)
+					} else {
+						0.0
+					};
+				}
 			}
-			entry.denoiser.process_hop(hop);
-			for sample in hop.iter_mut() {
+		} else {
+			for sample in frame.iter_mut() {
 				*sample = if sample.is_finite() {
 					sample.clamp(-1.0, 1.0)
 				} else {
@@ -176,7 +349,7 @@ mod tests {
 	use crate::{PlaybackFrame, mixer::Mixer};
 	use opus2::{Application, Channels, Encoder};
 
-	fn noise_frame(seed: &mut u64, amp: f32) -> [f32; 960] {
+	fn noise_frame(seed: &mut u64, amp: f32) -> Frame {
 		std::array::from_fn(|_| {
 			*seed ^= *seed >> 12;
 			*seed ^= *seed << 25;
@@ -201,7 +374,7 @@ mod tests {
 		let mut dsp = IncomingDsp::default();
 		let mut frame = [0.25_f32; 960];
 
-		assert!(!dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &[]));
+		assert!(!dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &[], &[]));
 		assert_eq!(dsp.active_count(), 0);
 		assert_eq!(frame, [0.25_f32; 960]);
 
@@ -212,20 +385,26 @@ mod tests {
 				..Default::default()
 			},
 		)];
-		assert!(dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &overrides));
+		assert!(dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &overrides, &[]));
 		assert_eq!(dsp.active_count(), 1);
 		// Other users remain zero-allocation.
 		let mut other = [0.1_f32; 960];
-		assert!(!dsp.process_user_frame(99, &mut other, IncomingSuppression::Off, &overrides));
+		assert!(!dsp.process_user_frame(99, &mut other, IncomingSuppression::Off, &overrides, &[]));
 		assert_eq!(dsp.active_count(), 1);
 		assert_eq!(other, [0.1_f32; 960]);
 
 		// Turning back to Off immediately frees the denoiser state.
-		assert!(!dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &[]));
+		assert!(!dsp.process_user_frame(42, &mut frame, IncomingSuppression::Off, &[], &[]));
 		assert_eq!(dsp.active_count(), 0);
 
 		// Explicit remove frees state too.
-		assert!(dsp.process_user_frame(42, &mut frame, IncomingSuppression::DeepFilterNet, &[]));
+		assert!(dsp.process_user_frame(
+			42,
+			&mut frame,
+			IncomingSuppression::DeepFilterNet,
+			&[],
+			&[]
+		));
 		assert_eq!(dsp.active_count(), 1);
 		dsp.remove(42);
 		assert_eq!(dsp.active_count(), 0);
@@ -250,7 +429,7 @@ mod tests {
 			let mut denoised_voice = Vec::new();
 
 			// Synthetic music for watched Go Live stream (must bypass all voice denoisers).
-			let stream_music: [f32; 960] = std::array::from_fn(|i| {
+			let stream_music: Frame = std::array::from_fn(|i| {
 				let t = i as f32 / 48_000.0;
 				(2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.3
 			});
@@ -272,16 +451,15 @@ mod tests {
 				mixer_on.push(700, seq, pkt);
 
 				let (off_frame, _) =
-					mixer_off.pop_with_processing(&[], IncomingSuppression::Off, &[]);
+					mixer_off.pop_with_processing(&[], IncomingSuppression::Off, &[], &[]);
 				let (on_frame, _) =
-					mixer_on.pop_with_processing(&[], IncomingSuppression::Off, &overrides);
+					mixer_on.pop_with_processing(&[], IncomingSuppression::Off, &overrides, &[]);
 
 				if let (Some(off), Some(on)) = (off_frame, on_frame) {
 					if seq >= 20 {
 						raw_voice.extend_from_slice(&off);
 						denoised_voice.extend_from_slice(&on);
 					}
-					// Watched stream audio mixed with NO voice must be bit-exact regardless of mode.
 					let stream_only_off =
 						PlaybackFrame::mix(None, [PlaybackFrame::from(stream_music)]).unwrap();
 					let stream_only_on =
@@ -289,7 +467,6 @@ mod tests {
 					assert_eq!(stream_only_off.samples, stream_music);
 					assert_eq!(stream_only_off.samples, stream_only_on.samples);
 
-					// When mixed together, subtracting the voice leaves the exact watched stream audio.
 					let combined =
 						PlaybackFrame::mix(Some(on), [PlaybackFrame::from(stream_music)]).unwrap();
 					for i in 0..960 {
@@ -303,6 +480,119 @@ mod tests {
 			assert!(
 				attenuation_db > 15.0,
 				"{mode:?}: expected >15 dB incoming noise attenuation, got {attenuation_db:.2} dB"
+			);
+		}
+	}
+
+	#[test]
+	fn far_end_aec3_cancels_stream_bleed_across_negative_zero_and_positive_delays() {
+		// Synthesize 4.0 seconds (200 frames of 20 ms) of wideband stream audio M(t) +
+		// synthetic speech burst S(t) during the final second (double-talk check).
+		const FRAMES: usize = 200;
+		const TOTAL: usize = FRAMES * 960;
+		let mut seed = 0xFEED_FACE_CAFE_BABE_u64;
+		let mut stream_signal = Vec::with_capacity(TOTAL);
+		for i in 0..TOTAL {
+			seed ^= seed >> 12;
+			seed ^= seed << 25;
+			seed ^= seed >> 27;
+			let val = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+			let white = ((val >> 40) as f32) / ((1u32 << 24) as f32) * 2.0 - 1.0;
+			// Modulate wideband noise with speech/music-like envelope so AEC3 converges briskly.
+			let t = i as f32 / 48_000.0;
+			let env = 0.55 + 0.45 * (2.0 * std::f32::consts::PI * 2.3 * t).sin();
+			stream_signal.push(white * 0.35 * env);
+		}
+		// Short acoustic room impulse response h (multi-tap speaker-to-mic path).
+		let rir = [0.40_f32, 0.16, -0.09, 0.05, -0.02];
+		let mut echo_signal = vec![0.0_f32; TOTAL];
+		for i in 0..TOTAL {
+			let mut acc = 0.0_f32;
+			for (tap, &h) in rir.iter().enumerate() {
+				if i >= tap {
+					acc += h * stream_signal[i - tap];
+				}
+			}
+			echo_signal[i] = acc;
+		}
+		// Near-end (remote participant) speech during frames 160..200 (distinct harmonic voice).
+		let mut speech = vec![0.0_f32; TOTAL];
+		for (i, slot) in speech.iter_mut().enumerate().skip(160 * 960) {
+			let t = i as f32 / 48_000.0;
+			*slot = 0.25 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+				+ 0.15 * (2.0 * std::f32::consts::PI * 660.0 * t).sin();
+		}
+
+		// Test negative (-40 ms), zero (0 ms), and positive (+40 ms, +100 ms) relative delays
+		// with causal alignment set to 80 ms (effective echo lags: 40, 80, 120, 180 ms).
+		for delay_ms in [-40_i32, 0, 40, 100] {
+			let mut dsp = IncomingDsp::default();
+			let overrides = [(
+				77_u64,
+				UserAudioProcessing {
+					suppression: Some(IncomingSuppression::Off),
+					far_end_aec: true,
+					aec_align_ms: 80,
+				},
+			)];
+			let delay_samples = delay_ms * 48;
+
+			let mut echo_in = Vec::new();
+			let mut echo_out = Vec::new();
+			let mut double_talk_out = Vec::new();
+			let mut double_talk_speech = Vec::new();
+
+			for f in 0..FRAMES {
+				let start = f * 960;
+				let mut ref_frame = [0.0_f32; 960];
+				ref_frame.copy_from_slice(&stream_signal[start..start + 960]);
+
+				let mut mic_frame = [0.0_f32; 960];
+				for j in 0..960 {
+					let idx = (start + j) as i32 - delay_samples;
+					let bleed = if idx >= 0 && (idx as usize) < TOTAL {
+						echo_signal[idx as usize]
+					} else {
+						0.0
+					};
+					mic_frame[j] = (speech[start + j] + bleed).clamp(-1.0, 1.0);
+				}
+
+				let raw_mic = mic_frame;
+				let processed = dsp.process_user_frame(
+					77,
+					&mut mic_frame,
+					IncomingSuppression::Off,
+					&overrides,
+					&[(77, ref_frame)],
+				);
+				assert!(processed);
+
+				// Measure ERLE on converged echo-only window (frames 100..155).
+				if (100..155).contains(&f) {
+					echo_in.extend_from_slice(&raw_mic);
+					echo_out.extend_from_slice(&mic_frame);
+				}
+				// Measure double-talk window (frames 170..195, after 80 ms alignment shift).
+				if (170..195).contains(&f) {
+					double_talk_out.extend_from_slice(&mic_frame);
+					double_talk_speech
+						.extend_from_slice(&speech[start - 80 * 48..start - 80 * 48 + 960]);
+				}
+			}
+
+			let erle_db = rms_db(&echo_in) - rms_db(&echo_out);
+			assert!(
+				erle_db >= 12.0,
+				"delay={delay_ms}ms: expected ERLE >= 12 dB, got {erle_db:.2} dB"
+			);
+
+			// Verify speech survives double-talk (not collapsed to silence).
+			let speech_in_db = rms_db(&double_talk_speech);
+			let dt_out_db = rms_db(&double_talk_out);
+			assert!(
+				dt_out_db > speech_in_db - 10.0,
+				"delay={delay_ms}ms: double-talk speech over-attenuated (in={speech_in_db:.2} dB, out={dt_out_db:.2} dB)"
 			);
 		}
 	}

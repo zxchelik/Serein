@@ -94,7 +94,7 @@ impl Mixer {
 	}
 	#[cfg(test)]
 	pub fn pop_with_volumes(&mut self, volumes: &[(u64, u16)]) -> (Option<Frame>, bool) {
-		self.pop_with_processing(volumes, IncomingSuppression::Off, &[])
+		self.pop_with_processing(volumes, IncomingSuppression::Off, &[], &[])
 	}
 
 	// [serein-audio-fork] begin
@@ -103,6 +103,7 @@ impl Mixer {
 		volumes: &[(u64, u16)],
 		incoming_default: IncomingSuppression,
 		user_processing: &[(u64, UserAudioProcessing)],
+		stream_refs: &[(u64, Frame)],
 	) -> (Option<Frame>, bool) {
 		let mut output = [0.0; 960];
 		let mut active = false;
@@ -167,6 +168,7 @@ impl Mixer {
 					&mut voice,
 					incoming_default,
 					user_processing,
+					stream_refs,
 				);
 				let mix_len = if denoised { voice.len() } else { filled };
 				for (index, (mixed, &sample)) in output[..mix_len]

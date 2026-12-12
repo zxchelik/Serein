@@ -31,12 +31,12 @@
 - [x] Add unit tests proving bit-exact pass-through of watched stream audio and real denoising on voice tracks.
 
 ## M3 — Far-End Stream & Speaker Echo Cancellation
-- [ ] Extract pre-limiter mono reference of watched stream audio (tagged by `owner: u64`) in `transport.rs` / `stream_playout.rs`.
-- [ ] Implement per-user **Far-End AEC3** (`sonora::AudioProcessing`) in `incoming_dsp.rs` with:
+- [x] Extract pre-limiter mono reference of watched stream audio (tagged by `owner: u64`) in `transport.rs` / `stream_playout.rs`.
+- [x] Implement per-user **Far-End AEC3** (`sonora::AudioProcessing`) in `incoming_dsp.rs` with:
   - Causal alignment ring buffer on the remote speaker's voice track (default 80 ms, configurable 0–200 ms) to handle negative/positive jitter offsets between Go Live audio and voice packets.
   - Reference selection: watched stream audio owned by that user (+ optional local outgoing mic reference).
   - Optional post-AEC denoiser pass (`DPDFNet` / `DeepFilterNet3`) for residual speaker reverb.
-- [ ] Add synthetic echo-bleed regression tests (`ERLE >= 12 dB` across negative/zero/positive relative delays, double-talk preservation).
+- [x] Add synthetic echo-bleed regression tests (`ERLE >= 12 dB` across negative/zero/positive relative delays, double-talk preservation).
 
 ## M4 — UI Controls & Persistence
 - [ ] Add `UserAudioProcessing` persistence in `crates/local-store/src/lib.rs` (bounded `<= 64` entries, synced across restarts like `user_volumes`).
