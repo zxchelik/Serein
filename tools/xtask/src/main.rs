@@ -448,6 +448,40 @@ fn package() -> Result<(), String> {
 	] {
 		std::fs::copy(file, resources.join(file)).map_err(|e| e.to_string())?;
 	}
+	// [serein-audio-fork] begin
+	// Bundle DPDFNet ONNX models into Resources/models/ when available locally so Serein.app is
+	// self-contained without requiring external model installation.
+	{
+		let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+		if let Some(dir) = std::env::var_os("SEREIN_DPDFNET_MODELS_DIR") {
+			candidate_dirs.push(PathBuf::from(dir));
+		}
+		if let Some(home) = std::env::var_os("HOME") {
+			candidate_dirs.push(
+				PathBuf::from(home)
+					.join(".local")
+					.join("share")
+					.join("serein")
+					.join("models"),
+			);
+		}
+		candidate_dirs.push(PathBuf::from("models"));
+		let dest_models = resources.join("models");
+		for model in [
+			"dpdfnet2_48khz_hr_t1_fp32.onnx",
+			"dpdfnet_baseline_t1_fp32.onnx",
+		] {
+			if let Some(src) = candidate_dirs
+				.iter()
+				.map(|dir| dir.join(model))
+				.find(|path| path.is_file())
+			{
+				std::fs::create_dir_all(&dest_models).map_err(|e| e.to_string())?;
+				std::fs::copy(&src, dest_models.join(model)).map_err(|e| e.to_string())?;
+			}
+		}
+	}
+	// [serein-audio-fork] end
 	if cfg!(target_os = "macos") {
 		// Seal only after every bundle resource has been staged. Ad-hoc signing
 		// needs no identity and makes no Developer ID or notarization claim.

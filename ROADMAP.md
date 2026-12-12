@@ -46,7 +46,7 @@
 - [x] Add `DPDFNet 48k HR` / `DPDFNet 16k Baseline` and global default `Incoming voice denoise` (default `Off`) to Voice Settings UI.
 
 ## M5 — macOS Packaging, Upstream Sync Automation & Release
-- [ ] Bundle optimized `.onnx` models into `Serein.app/Contents/Resources/models/` via `cargo xtask package`.
+- [x] Bundle optimized `.onnx` models into `Serein.app/Contents/Resources/models/` via `cargo xtask package`.
 - [ ] Verify end-to-end live Discord call (mic DPDFNet + Entire-Screen share without echo + watching friend's screen share with speaker echo cancelled).
 - [ ] Optional: add `.github/workflows/fork-macos.yml` to build `Serein-Custom-macOS-ARM64.zip` automatically after each upstream sync.
 - [ ] Optionally disable the external `fast-dpdfnet-discord` LaunchAgent once Serein Custom replaces it for Discord.
