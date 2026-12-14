@@ -5565,3 +5565,11 @@ guild-tag-error-capacity = Server info request or response exceeded safe capacit
 guild-tag-error-forbidden = Permission denied.
 guild-tag-error-rate-limited = Rate limited. Wait a moment and try again.
 guild-tag-error-network = Connection failed.
+
+voice-incoming-denoise = Incoming voice denoise
+voice-incoming-denoise-default = Default
+voice-incoming-denoise-hint = Applies only to voices (watched stream audio is never denoised). Override per person via right-click.
+voice-cancel-stream-echo = Cancel stream echo
+voice-cancel-stream-echo-hint = Automatically aligns and removes this participant's watched stream bleeding through their mic without altering stream playback.
+voice-cancel-self-echo = Cancel my voice echo
+voice-cancel-self-echo-hint = Automatically detects round-trip delay and removes your own voice echoing back through this participant's speakers and mic.

@@ -5492,3 +5492,11 @@ guild-tag-error-capacity = La richiesta o la risposta delle informazioni del ser
 guild-tag-error-forbidden = Permesso negato.
 guild-tag-error-rate-limited = Limite di richieste raggiunto. Attendi un momento e riprova.
 guild-tag-error-network = Connessione non riuscita.
+
+voice-incoming-denoise = Riduzione rumore voce in ingresso
+voice-incoming-denoise-default = Predefinito
+voice-incoming-denoise-hint = Si applica solo alle voci (l'audio degli streaming guardati non viene mai filtrato). Modificabile per persona con tasto destro.
+voice-cancel-stream-echo = Elimina eco dello streaming
+voice-cancel-stream-echo-hint = Allinea automaticamente il ritardo e rimuove l'audio dello streaming che rientra nel microfono senza alterare la riproduzione.
+voice-cancel-self-echo = Elimina eco della mia voce
+voice-cancel-self-echo-hint = Rileva automaticamente il ritardo e rimuove la tua voce che ritorna dagli altoparlanti e dal microfono di questo partecipante.

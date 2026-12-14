@@ -5513,3 +5513,11 @@ guild-tag-error-capacity = Żądanie lub odpowiedź z informacjami o serwerze pr
 guild-tag-error-forbidden = Brak uprawnień.
 guild-tag-error-rate-limited = Przekroczono limit żądań. Poczekaj chwilę i spróbuj ponownie.
 guild-tag-error-network = Połączenie nie powiodło się.
+
+voice-incoming-denoise = Odszumianie przychodzącego głosu
+voice-incoming-denoise-default = Domyślne
+voice-incoming-denoise-hint = Działa tylko na głosy (dźwięk oglądanych transmisji nigdy nie jest filtrowany). Można nadpisać dla osoby prawym kliknięciem.
+voice-cancel-stream-echo = Tłum echo transmisji
+voice-cancel-stream-echo-hint = Automatycznie wyrównuje opóźnienie i usuwa dźwięk transmisji wpadający do mikrofonu tej osoby bez zmiany samego dźwięku transmisji.
+voice-cancel-self-echo = Tłum echo mojego głosu
+voice-cancel-self-echo-hint = Automatycznie wykrywa opóźnienie i usuwa twój własny głos wracający przez głośniki i mikrofon tej osoby.

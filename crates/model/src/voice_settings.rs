@@ -92,32 +92,21 @@ pub enum IncomingSuppression {
 }
 
 /// Per-user incoming audio processing overrides (bounded to <= 64 persisted entries).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserAudioProcessing {
 	/// `None` inherits the global `incoming_suppression` default.
 	pub suppression: Option<IncomingSuppression>,
-	/// Cancel remote speaker / watched stream echo bleeding into this participant's mic.
+	/// Auto-aligned Far-End AEC3 cancelling this participant's watched stream bleeding through their mic.
 	pub far_end_aec: bool,
-	/// Causal alignment delay (0–200 ms) applied to the remote voice track for Far-End AEC3.
-	pub aec_align_ms: u16,
-}
-
-impl Default for UserAudioProcessing {
-	fn default() -> Self {
-		Self {
-			suppression: None,
-			far_end_aec: false,
-			aec_align_ms: 80,
-		}
-	}
+	/// Auto-aligned AEC3 cancelling the local user's own voice returning through this participant's mic.
+	pub self_echo_aec: bool,
 }
 
 impl UserAudioProcessing {
-	pub const MAX_ALIGN_MS: u16 = 200;
-
 	pub fn is_valid(self) -> bool {
-		self.aec_align_ms <= Self::MAX_ALIGN_MS
+		let _ = self;
+		true
 	}
 
 	pub fn is_default(self) -> bool {

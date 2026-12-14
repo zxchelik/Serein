@@ -326,12 +326,7 @@ impl MessagingUi {
 			.map_or_else(UserAudioProcessing::default, |(_, cfg)| *cfg)
 	}
 
-	pub(super) fn set_voice_user_audio_processing(
-		&mut self,
-		user: Id,
-		mut cfg: UserAudioProcessing,
-	) {
-		cfg.aec_align_ms = cfg.aec_align_ms.min(UserAudioProcessing::MAX_ALIGN_MS);
+	pub(super) fn set_voice_user_audio_processing(&mut self, user: Id, cfg: UserAudioProcessing) {
 		if cfg.is_default() {
 			if let Some(slot) = self
 				.voice_user_audio_processing
@@ -443,47 +438,50 @@ impl MessagingUi {
 					}
 					// [serein-audio-fork] begin
 					ui.separator();
-					let mut audio_cfg = self.voice_user_audio_processing_for(entry.participant.user);
+					let mut audio_cfg =
+						self.voice_user_audio_processing_for(entry.participant.user);
 					let original_cfg = audio_cfg;
+					let default_label = crate::i18n::translate("voice-incoming-denoise-default");
+					let off_label = crate::i18n::translate("voice-voice-processing-controls-off");
 					let suppression_label = match audio_cfg.suppression {
-						None => "Default",
-						Some(IncomingSuppression::Off) => "Off",
+						None => default_label.as_str(),
+						Some(IncomingSuppression::Off) => off_label.as_str(),
 						Some(IncomingSuppression::DpdfNet48k) => "DPDFNet 48k",
 						Some(IncomingSuppression::DpdfNet16k) => "DPDFNet 16k",
 						Some(IncomingSuppression::DeepFilterNet) => "DeepFilterNet3",
 					};
-					ui.label(
-						RichText::new("Incoming denoise")
-							.size(11.0)
-							.color(design::palette(ui).muted),
-					);
-					egui::ComboBox::from_id_salt(("voice-user-incoming-denoise", id))
-						.width(ui.available_width())
-						.selected_text(suppression_label)
-						.show_ui(ui, |ui| {
+					ui.menu_button(
+						format!(
+							"{}: {suppression_label}",
+							crate::i18n::translate("voice-incoming-denoise")
+						),
+						|ui| {
 							for (choice, label) in [
-								(None, "Default"),
-								(Some(IncomingSuppression::Off), "Off"),
+								(None, default_label.as_str()),
+								(Some(IncomingSuppression::Off), off_label.as_str()),
 								(Some(IncomingSuppression::DpdfNet48k), "DPDFNet 48k"),
 								(Some(IncomingSuppression::DpdfNet16k), "DPDFNet 16k"),
 								(Some(IncomingSuppression::DeepFilterNet), "DeepFilterNet3"),
 							] {
-								ui.selectable_value(&mut audio_cfg.suppression, choice, label);
+								if ui
+									.selectable_value(&mut audio_cfg.suppression, choice, label)
+									.clicked()
+								{
+									ui.close();
+								}
 							}
-						});
-					ui.checkbox(&mut audio_cfg.far_end_aec, "Cancel stream echo and my voice echo")
-						.on_hover_text(
-							"Removes this participant's watched stream audio bleeding through their mic without altering stream playback.",
-						);
-					if audio_cfg.far_end_aec {
-						let mut align_ms = audio_cfg.aec_align_ms;
-						ui.add(
-							egui::Slider::new(&mut align_ms, 0..=UserAudioProcessing::MAX_ALIGN_MS)
-								.step_by(10.0)
-								.text("Align ms"),
-						);
-						audio_cfg.aec_align_ms = align_ms;
-					}
+						},
+					);
+					ui.checkbox(
+						&mut audio_cfg.far_end_aec,
+						crate::i18n::translate("voice-cancel-stream-echo"),
+					)
+					.on_hover_text(crate::i18n::translate("voice-cancel-stream-echo-hint"));
+					ui.checkbox(
+						&mut audio_cfg.self_echo_aec,
+						crate::i18n::translate("voice-cancel-self-echo"),
+					)
+					.on_hover_text(crate::i18n::translate("voice-cancel-self-echo-hint"));
 					if audio_cfg != original_cfg {
 						self.set_voice_user_audio_processing(entry.participant.user, audio_cfg);
 					}
@@ -4901,32 +4899,33 @@ impl MessagingUi {
 			design::card_divider(ui);
 			// [serein-audio-fork] begin
 			let incoming_choices = [
-				(IncomingSuppression::Off, "Off"),
+				(
+					IncomingSuppression::Off,
+					"voice-voice-processing-controls-off",
+				),
 				(IncomingSuppression::DpdfNet48k, "DPDFNet 48k HR"),
 				(IncomingSuppression::DpdfNet16k, "DPDFNet 16k"),
 				(IncomingSuppression::DeepFilterNet, "DeepFilterNet"),
 			];
 			design::row(
 				ui,
-				"Incoming voice denoise",
-				Some(
-					"Applies only to voices (watched stream audio is never denoised). Override per person via right-click.",
-				),
+				"voice-incoming-denoise",
+				Some("voice-incoming-denoise-hint"),
 				|ui| {
 					crate::design::Select::from_id_salt("voice-incoming-suppression")
-						.selected_text(
+						.selected_text(crate::i18n::translate_if_key(
 							incoming_choices
 								.iter()
 								.find(|(value, _)| *value == self.voice_incoming_suppression)
-								.map_or("Off", |(_, label)| *label),
-						)
+								.map_or("voice-voice-processing-controls-off", |(_, label)| *label),
+						))
 						.width(ui.available_width().min(160.0))
 						.show_ui(ui, |ui| {
 							for (value, label) in incoming_choices {
 								ui.selectable_value(
 									&mut self.voice_incoming_suppression,
 									value,
-									label,
+									crate::i18n::translate_if_key(label),
 								);
 							}
 						});
@@ -7488,7 +7487,7 @@ mod tests {
 		let cfg = UserAudioProcessing {
 			suppression: Some(IncomingSuppression::DpdfNet48k),
 			far_end_aec: true,
-			aec_align_ms: 120,
+			self_echo_aec: true,
 		};
 		view.set_voice_user_audio_processing(Id(7), cfg);
 		assert_eq!(view.voice_user_audio_processing_for(Id(7)), cfg);

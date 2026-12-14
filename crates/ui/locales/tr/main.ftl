@@ -5470,3 +5470,11 @@ guild-tag-error-capacity = Sunucu bilgisi isteği veya yanıtı güvenli kapasit
 guild-tag-error-forbidden = İzin reddedildi.
 guild-tag-error-rate-limited = Hız sınırına ulaşıldı. Biraz bekleyip yeniden deneyin.
 guild-tag-error-network = Bağlantı başarısız oldu.
+
+voice-incoming-denoise = Gelen ses gürültü azaltma
+voice-incoming-denoise-default = Varsayılan
+voice-incoming-denoise-hint = Yalnızca seslere uygulanır (izlenen yayın sesi asla filtrelenmez). Kişiye özel ayar için sağ tıklayın.
+voice-cancel-stream-echo = Yayın yankısını engelle
+voice-cancel-stream-echo-hint = Gecikmeyi otomatik hizalar ve yayın sesini değiştirmeden mikrofonlarına sızan yayın yankısını kaldırır.
+voice-cancel-self-echo = Kendi ses yankımı engelle
+voice-cancel-self-echo-hint = Gidiş-dönüş gecikmesini otomatik algılar ve bu kişinin hoparlör ve mikrofonundan dönen kendi sesini kaldırır.

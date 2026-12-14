@@ -482,6 +482,7 @@ fn package() -> Result<(), String> {
 		}
 	}
 	// [serein-audio-fork] end
+	let mut signed_label = "Locally ad-hoc signed (not notarized)".to_owned(); // [serein-audio-fork]
 	if cfg!(target_os = "macos") {
 		// Seal only after every bundle resource has been staged. Ad-hoc signing
 		// needs no identity and makes no Developer ID or notarization claim.
@@ -491,14 +492,42 @@ fn package() -> Result<(), String> {
 		// macOS keychain grants ("Always Allow") never survive one. A locally configured
 		// Developer ID identity keeps that trust stable across rebuilds; releases are signed
 		// and notarized separately by packaging/macos/sign-release.sh, which overrides this.
+		// [serein-audio-fork] begin
+		let keychain = std::env::var("SEREIN_SIGNING_KEYCHAIN")
+			.ok()
+			.filter(|v| !v.trim().is_empty());
 		let identity = std::env::var("SEREIN_SIGNING_IDENTITY").unwrap_or_default();
-		let identity = if identity.trim().is_empty() {
-			"-".to_owned()
-		} else {
+		let identity = if !identity.trim().is_empty() {
 			identity
+		} else {
+			let mut cmd = Command::new("security");
+			cmd.args(["find-identity", "-p", "codesigning"]);
+			if let Some(kc) = &keychain {
+				cmd.arg(kc);
+			}
+			let has_local_dev = cmd.output().ok().is_some_and(|out| {
+				String::from_utf8_lossy(&out.stdout).contains("\"Serein Local Dev\"")
+			});
+			if has_local_dev {
+				"Serein Local Dev".to_owned()
+			} else {
+				"-".to_owned()
+			}
 		};
-		run_tool("codesign", &["--force", "--sign", &identity, bundle])?;
+		let mut args = vec!["--force"];
+		if let Some(kc) = &keychain {
+			args.push("--keychain");
+			args.push(kc.as_str());
+		}
+		args.push("--sign");
+		args.push(&identity);
+		args.push(bundle);
+		run_tool("codesign", &args)?;
 		run_tool("codesign", &["--verify", "--strict", bundle])?;
+		if identity != "-" {
+			signed_label = format!("Locally signed with {identity} (not notarized)");
+		}
+		// [serein-audio-fork] end
 	}
 	if cfg!(target_os = "linux") {
 		let mut arguments = vec![
@@ -521,7 +550,7 @@ fn package() -> Result<(), String> {
 	println!(
 		"{} package executable: {} ({} bytes)",
 		if cfg!(target_os = "macos") {
-			"Locally ad-hoc signed (not notarized)"
+			signed_label.as_str() // [serein-audio-fork]
 		} else {
 			"Unsigned"
 		},

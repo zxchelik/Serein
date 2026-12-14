@@ -5492,3 +5492,11 @@ guild-tag-error-capacity = Anfrage oder Antwort zu den Serverinformationen hat d
 guild-tag-error-forbidden = Zugriff verweigert.
 guild-tag-error-rate-limited = Ratenlimit erreicht. Warte einen Moment und versuche es erneut.
 guild-tag-error-network = Verbindung fehlgeschlagen.
+
+voice-incoming-denoise = Eingehende Rauschunterdrückung
+voice-incoming-denoise-default = Standard
+voice-incoming-denoise-hint = Gilt nur für Stimmen (Ton von angesehenen Streams bleibt unverändert). Per Rechtsklick pro Person überschreibbar.
+voice-cancel-stream-echo = Stream-Echo entfernen
+voice-cancel-stream-echo-hint = Gleicht die Verzögerung automatisch ab und entfernt Stream-Ton im Mikrofon dieser Person, ohne den Stream-Ton zu verändern.
+voice-cancel-self-echo = Echo meiner Stimme entfernen
+voice-cancel-self-echo-hint = Erkennt automatisch die Umlaufzeit und entfernt das Echo deiner eigenen Stimme aus Lautsprechern und Mikrofon dieser Person.

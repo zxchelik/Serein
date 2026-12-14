@@ -5545,3 +5545,11 @@ guild-tag-error-capacity = Yêu cầu hoặc phản hồi thông tin máy chủ 
 guild-tag-error-forbidden = Không có quyền truy cập.
 guild-tag-error-rate-limited = Đã vượt quá giới hạn tốc độ. Vui lòng đợi một lát rồi thử lại.
 guild-tag-error-network = Kết nối thất bại.
+
+voice-incoming-denoise = Lọc nhiễu giọng nói đến
+voice-incoming-denoise-default = Mặc định
+voice-incoming-denoise-hint = Chỉ áp dụng cho giọng nói (âm thanh luồng phát đang xem không bị lọc). Nhấp chuột phải để chỉnh riêng từng người.
+voice-cancel-stream-echo = Khử vang luồng phát
+voice-cancel-stream-echo-hint = Tự động căn độ trễ và loại bỏ âm thanh luồng phát lọt vào micro của họ mà không làm đổi âm thanh phát lại.
+voice-cancel-self-echo = Khử vang giọng của tôi
+voice-cancel-self-echo-hint = Tự động phát hiện độ trễ hai chiều và loại bỏ giọng của chính bạn vọng lại qua loa và micro của họ.

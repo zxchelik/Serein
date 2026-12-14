@@ -5501,3 +5501,11 @@ guild-tag-error-capacity = 服务器信息请求或响应超出了安全容量�
 guild-tag-error-forbidden = 权限不足。
 guild-tag-error-rate-limited = 请求过于频繁，请稍后再试。
 guild-tag-error-network = 连接失败。
+
+voice-incoming-denoise = 接收语音降噪
+voice-incoming-denoise-default = 默认
+voice-incoming-denoise-hint = 仅作用于语音（观看的直播音频不会被降噪）。右键点击成员可单独设置。
+voice-cancel-stream-echo = 消除直播回声
+voice-cancel-stream-echo-hint = 自动对齐延迟并消除对方麦克风中串入的直播声音，不影响直播本身的播放。
+voice-cancel-self-echo = 消除我自己的回声
+voice-cancel-self-echo-hint = 自动检测往返延迟并消除经由对方扬声器和麦克风传回的你自己的声音。

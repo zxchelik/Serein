@@ -5517,3 +5517,11 @@ guild-tag-error-capacity = Požadavek nebo odpověď s informacemi o serveru př
 guild-tag-error-forbidden = Přístup odepřen.
 guild-tag-error-rate-limited = Překročen limit požadavků. Chvíli počkejte a zkuste to znovu.
 guild-tag-error-network = Připojení se nezdařilo.
+
+voice-incoming-denoise = Potlačení šumu příchozího hlasu
+voice-incoming-denoise-default = Výchozí
+voice-incoming-denoise-hint = Platí jen pro hlasy (zvuk sledovaných přenosů se neupravuje). Pro jednotlivce lze změnit pravým kliknutím.
+voice-cancel-stream-echo = Potlačit ozvěnu přenosu
+voice-cancel-stream-echo-hint = Automaticky srovná zpoždění a odstraní zvuk sledovaného přenosu pronikající do jejich mikrofonu bez úpravy samotného přenosu.
+voice-cancel-self-echo = Potlačit ozvěnu mého hlasu
+voice-cancel-self-echo-hint = Automaticky zjistí zpoždění a odstraní váš vlastní hlas vracející se přes jejich reproduktory a mikrofon.

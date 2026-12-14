@@ -5492,3 +5492,11 @@ guild-tag-error-capacity = A solicitação ou resposta de informações do servi
 guild-tag-error-forbidden = Permissão negada.
 guild-tag-error-rate-limited = Limite de solicitações atingido. Aguarde um momento e tente novamente.
 guild-tag-error-network = Falha na conexão.
+
+voice-incoming-denoise = Redução de ruído de voz recebida
+voice-incoming-denoise-default = Padrão
+voice-incoming-denoise-hint = Aplica-se apenas às vozes (o áudio de transmissões assistidas nunca é filtrado). Clique com o botão direito para ajustar por pessoa.
+voice-cancel-stream-echo = Cancelar eco da transmissão
+voice-cancel-stream-echo-hint = Alinha automaticamente o atraso e remove o áudio da transmissão vazando pelo microfone sem alterar a reprodução.
+voice-cancel-self-echo = Cancelar eco da minha voz
+voice-cancel-self-echo-hint = Detecta automaticamente o atraso de ida e volta e remove o eco da sua própria voz voltando pelos alto-falantes e microfone.

@@ -2587,7 +2587,7 @@ mod tests {
 				model::voice_settings::UserAudioProcessing {
 					suppression: Some(model::voice_settings::IncomingSuppression::DpdfNet48k),
 					far_end_aec: true,
-					aec_align_ms: 120,
+					self_echo_aec: true,
 				},
 			)],
 			..Default::default()
@@ -2602,9 +2602,6 @@ mod tests {
 			loaded_fork.user_audio_processing,
 			fork_prefs.user_audio_processing
 		);
-		let mut invalid_align = fork_prefs.clone();
-		invalid_align.user_audio_processing[0].1.aec_align_ms = 250;
-		assert!(!invalid_align.is_valid());
 		let mut too_many = AppPreferences::default();
 		too_many.user_audio_processing = (1..=65)
 			.map(|id| (id, model::voice_settings::UserAudioProcessing::default()))

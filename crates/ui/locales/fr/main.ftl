@@ -5492,3 +5492,11 @@ guild-tag-error-capacity = La requête ou la réponse d'informations du serveur 
 guild-tag-error-forbidden = Autorisation refusée.
 guild-tag-error-rate-limited = Limite de requêtes atteinte. Patientez un instant puis réessayez.
 guild-tag-error-network = Échec de la connexion.
+
+voice-incoming-denoise = Réduction du bruit entrant
+voice-incoming-denoise-default = Par défaut
+voice-incoming-denoise-hint = S'applique uniquement aux voix (le son des partages regardés n'est jamais filtré). Modifiable par personne via clic droit.
+voice-cancel-stream-echo = Supprimer l'écho du partage
+voice-cancel-stream-echo-hint = Aligne automatiquement le délai et retire le son du partage capté par son micro sans modifier la lecture du partage.
+voice-cancel-self-echo = Supprimer l'écho de ma voix
+voice-cancel-self-echo-hint = Détecte automatiquement le délai aller-retour et retire votre propre voix renvoyée par ses haut-parleurs et son micro.

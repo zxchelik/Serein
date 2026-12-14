@@ -5471,3 +5471,11 @@ guild-tag-error-capacity = サーバー情報のリクエストまたは応答�
 guild-tag-error-forbidden = 権限がありません。
 guild-tag-error-rate-limited = レート制限中です。しばらく待ってから再試行してください。
 guild-tag-error-network = 接続に失敗しました。
+
+voice-incoming-denoise = 受信音声のノイズ抑制
+voice-incoming-denoise-default = デフォルト
+voice-incoming-denoise-hint = 通話音声のみに適用されます（視聴中の配信音声には適用されません）。右クリックで相手ごとに変更できます。
+voice-cancel-stream-echo = 配信のエコーを除去
+voice-cancel-stream-echo-hint = 遅延を自動調整し、配信の再生音を変えずに相手のマイクへ回り込む配信音声を除去します。
+voice-cancel-self-echo = 自分の声のエコーを除去
+voice-cancel-self-echo-hint = 往復遅延を自動検出し、相手のスピーカーとマイク経由で返ってくる自分の声のエコーを除去します。

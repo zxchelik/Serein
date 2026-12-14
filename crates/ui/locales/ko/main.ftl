@@ -5509,3 +5509,11 @@ guild-tag-error-capacity = 서버 정보 요청 또는 응답이 안전 용량�
 guild-tag-error-forbidden = 권한이 거부되었습니다.
 guild-tag-error-rate-limited = 요청 제한에 도달했습니다. 잠시 후 다시 시도해 주세요.
 guild-tag-error-network = 연결에 실패했습니다.
+
+voice-incoming-denoise = 수신 음성 잡음 제거
+voice-incoming-denoise-default = 기본값
+voice-incoming-denoise-hint = 음성에만 적용됩니다(시청 중인 화면 공유 오디오는 변경되지 않음). 우클릭으로 사용자별 설정이 가능합니다.
+voice-cancel-stream-echo = 스트림 에코 제거
+voice-cancel-stream-echo-hint = 지연을 자동으로 맞추고 스트림 재생을 바꾸지 않은 채 상대 마이크에 섞이는 스트림 소리를 제거합니다.
+voice-cancel-self-echo = 내 목소리 에코 제거
+voice-cancel-self-echo-hint = 왕복 지연을 자동으로 감지해 상대 스피커와 마이크를 통해 되돌아오는 내 목소리 에코를 제거합니다.

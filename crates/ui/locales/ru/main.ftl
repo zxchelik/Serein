@@ -5534,3 +5534,11 @@ guild-tag-error-capacity = Запрос или ответ с информаци�
 guild-tag-error-forbidden = Доступ запрещён.
 guild-tag-error-rate-limited = Превышен лимит запросов. Подождите немного и повторите попытку.
 guild-tag-error-network = Ошибка подключения.
+
+voice-incoming-denoise = Шумодав входящего голоса
+voice-incoming-denoise-default = По умолчанию
+voice-incoming-denoise-hint = Применяется только к голосам (звук трансляций не затрагивается). Для конкретного участника можно переопределить через ПКМ.
+voice-cancel-stream-echo = Гасить эхо стрима
+voice-cancel-stream-echo-hint = Автоматически подбирает задержку и убирает звук их трансляции из их микрофона, не меняя сам звук трансляции.
+voice-cancel-self-echo = Гасить эхо моего голоса
+voice-cancel-self-echo-hint = Автоматически определяет задержку и убирает ваш собственный голос, возвращающийся через их динамики и микрофон.
